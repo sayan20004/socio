@@ -1,0 +1,23 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["DOM", "DOM.Iterable", "ES2022"],
+    "jsx": "preserve",
+    "noEmit": true,
+    "plugins": [{ "name": "next" }],
+    "paths": {
+      "@/*": ["apps/web/src/*"],
+      "@social-ai/config": ["packages/config/src/index.ts"],
+      "@social-ai/types": ["packages/types/src/index.ts"],
+      "@social-ai/validation": ["packages/validation/src/index.ts"],
+      "@social-ai/database": ["packages/database/src/index.ts"],
+      "@social-ai/auth": ["packages/auth/src/index.ts"],
+      "@social-ai/storage": ["packages/storage/src/index.ts"],
+      "@social-ai/integrations": ["packages/integrations/src/index.ts"],
+      "@social-ai/ai": ["packages/ai/src/index.ts"]
+    }
+  },
+  "include": ["next-env.d.ts", "src/**/*.ts", "src/**/*.tsx", ".next/types/**/*.ts"],
+  "exclude": ["node_modules"]
+}

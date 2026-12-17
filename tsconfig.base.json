@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "allowJs": false,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "isolatedModules": true,
+    "forceConsistentCasingInFileNames": true,
+    "incremental": true,
+    "baseUrl": ".",
+    "paths": {
+      "@social-ai/config": ["packages/config/src/index.ts"],
+      "@social-ai/types": ["packages/types/src/index.ts"],
+      "@social-ai/validation": ["packages/validation/src/index.ts"],
+      "@social-ai/database": ["packages/database/src/index.ts"],
+      "@social-ai/auth": ["packages/auth/src/index.ts"],
+      "@social-ai/storage": ["packages/storage/src/index.ts"],
+      "@social-ai/integrations": ["packages/integrations/src/index.ts"],
+      "@social-ai/ai": ["packages/ai/src/index.ts"]
+    }
+  }
+}

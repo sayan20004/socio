@@ -1,0 +1,34 @@
+{
+  "name": "social-ai",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PulseDeck — Multi-tenant AI-powered social media management SaaS (Next.js App Router, MongoDB/Mongoose, Meta Graph API)",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@social-ai/web",
+    "dev:worker": "npm run dev --workspace=@social-ai/worker",
+    "build": "npm run build --workspace=@social-ai/web && npm run build --workspace=@social-ai/worker",
+    "build:web": "npm run build --workspace=@social-ai/web",
+    "build:worker": "npm run build --workspace=@social-ai/worker",
+    "start": "npm run start --workspace=@social-ai/web",
+    "start:worker": "npm run start --workspace=@social-ai/worker",
+    "lint": "npm run lint --workspace=@social-ai/web",
+    "typecheck": "tsc -p apps/web/tsconfig.json --noEmit && tsc -p apps/worker/tsconfig.json --noEmit && tsc -p tests/tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "db:indexes": "tsx scripts/sync-indexes.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
