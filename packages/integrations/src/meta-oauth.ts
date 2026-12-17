@@ -27,6 +27,20 @@ export function buildMetaAuthorizationUrl(
     );
   }
 
+  if (target === 'instagram' && env.META_IG_CONFIG_ID) {
+    const params = new URLSearchParams({
+      client_id: env.META_APP_ID!,
+      config_id: env.META_IG_CONFIG_ID,
+      display: 'popup',
+      override_default_response_type: 'true',
+      redirect_uri: getMetaRedirectUri(env),
+      response_type: 'code',
+      state,
+      prompt: 'login',
+    });
+    return `https://www.facebook.com/dialog/oauth?${params.toString()}`;
+  }
+
   const fbScopes = env.META_FB_SCOPES.split(',')
     .map((s) => s.trim())
     .filter(Boolean);
@@ -54,7 +68,7 @@ export function buildMetaAuthorizationUrl(
   return `https://www.facebook.com/${env.META_GRAPH_API_VERSION}/dialog/oauth?${params.toString()}`;
 }
 
-export async function exchangeMetaCodeForLongLivedToken(code: string): Promise<{
+export async function exchangeMetaCodeForLongLivedToken(code: string, unifiedInstagram = false): Promise<{
   accessToken: string;
   expiresAt: string | null;
 }> {
@@ -78,6 +92,15 @@ export async function exchangeMetaCodeForLongLivedToken(code: string): Promise<{
   );
   if (!shortRes.ok) {
     throw new Error(shortRes.error.message);
+  }
+
+  if (unifiedInstagram) {
+    return {
+      accessToken: shortRes.data.access_token,
+      expiresAt: typeof shortRes.data.expires_in === 'number'
+        ? new Date(Date.now() + shortRes.data.expires_in * 1000).toISOString()
+        : null,
+    };
   }
 
   // Upgrade to long-lived user token (best-effort)
@@ -116,6 +139,49 @@ interface MetaAccountsResponse {
       profile_picture_url?: string;
     };
   }>;
+}
+
+interface AssignedInstagramAccountsResponse {
+  data?: Array<{ id: string; username?: string }>;
+  paging?: { next?: string; cursors?: { after?: string } };
+}
+
+export async function discoverUnifiedInstagramAccounts(
+  accessToken: string,
+  expiresAt: string | null
+): Promise<DiscoveredSocialAccount[]> {
+  const { META_GRAPH_API_VERSION: version } = getEnv();
+  const url = new URL(`https://graph.facebook.com/${version}/me/assigned_instagram_accounts`);
+  url.searchParams.set('fields', 'id,username');
+  const accounts: DiscoveredSocialAccount[] = [];
+  const issuedAt = new Date().toISOString();
+
+  while (true) {
+    const result = await metaGraphFetch<AssignedInstagramAccountsResponse>(url.toString(), {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!result.ok) throw new Error(result.error.message);
+
+    for (const account of result.data.data ?? []) {
+      accounts.push({
+        provider: 'instagram',
+        providerAccountId: account.id,
+        accountName: account.username ?? account.id,
+        username: account.username ?? null,
+        accountType: 'professional',
+        credentials: { accessToken, tokenType: 'bearer', issuedAt, expiresAt },
+        scopes: [],
+        capabilities: {
+          ...INSTAGRAM_PROFESSIONAL_CAPABILITIES,
+          notes: 'Requires an eligible Instagram Professional account, publicly reachable HTTPS media URLs, and approved Instagram publishing permissions.',
+        },
+      });
+    }
+
+    const after = result.data.paging?.cursors?.after;
+    if (!result.data.paging?.next || !after || after === url.searchParams.get('after')) return accounts;
+    url.searchParams.set('after', after);
+  }
 }
 
 export async function discoverMetaAccounts(

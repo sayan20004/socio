@@ -6,7 +6,7 @@ import {
   signSessionToken,
   WORKSPACE_COOKIE_NAME,
 } from '@social-ai/auth';
-import { ConflictError, RateLimitError } from '@social-ai/config';
+import { AppError, ConflictError, getAuthSecret, logger, RateLimitError } from '@social-ai/config';
 import {
   BrandProfile,
   connectToDatabase,
@@ -26,7 +26,19 @@ export async function POST(req: NextRequest) {
     }
 
     const input = await parseJsonBody(req, registerSchema);
-    await connectToDatabase();
+    getAuthSecret();
+    try {
+      await connectToDatabase();
+    } catch (err) {
+      logger.error('Registration database connection failed', {
+        errorName: err instanceof Error ? err.name : 'UnknownError',
+      });
+      throw new AppError(
+        'DATABASE_UNAVAILABLE',
+        'Registration is temporarily unavailable. Please try again later.',
+        503
+      );
+    }
 
     const existing = await User.findOne({ email: input.email }).lean();
     if (existing) {

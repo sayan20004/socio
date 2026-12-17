@@ -41,6 +41,7 @@ social-ai/
    Edit the single root `.env` file (automatically loaded by `apps/web`, `apps/worker`, and scripts).
    Set at least `MONGODB_URI`, `AUTH_SECRET`, and `TOKEN_ENCRYPTION_KEY` (64 hex chars).
    - For **Meta OAuth & live publishing**: configure `META_APP_ID`, `META_APP_SECRET`, `META_OAUTH_REDIRECT_URI`, and `META_WEBHOOK_VERIFY_TOKEN`.
+   - For **Instagram Unified Login**: set `META_IG_CONFIG_ID` to your Meta configuration ID and register the exact `META_OAUTH_REDIRECT_URI` in Meta.
    - For **live AI generation**: configure `GEMINI_API_KEY`.
    - For **cloud media storage**: set `STORAGE_PROVIDER=s3` and S3/R2 credentials.
 4. **Install dependencies**:

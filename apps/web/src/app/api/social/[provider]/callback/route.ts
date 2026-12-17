@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { authenticateFromToken, authorizeWorkspace, extractCookieValue, SESSION_COOKIE_NAME } from '@social-ai/auth';
 import { encryptJson, getEnv, logger, sha256Hex } from '@social-ai/config';
 import {
   connectToDatabase,
@@ -8,6 +9,7 @@ import {
 } from '@social-ai/database';
 import {
   discoverMetaAccounts,
+  discoverUnifiedInstagramAccounts,
   exchangeMetaCodeForLongLivedToken,
 } from '@social-ai/integrations';
 
@@ -48,11 +50,14 @@ export async function GET(
 
   try {
     await connectToDatabase();
+    const sessionToken = extractCookieValue(req.headers.get('cookie'), SESSION_COOKIE_NAME);
+    const { user } = await authenticateFromToken(sessionToken);
 
     // Single-use CSRF state consumption
     const stateRecord = await OAuthState.findOneAndUpdate(
       {
         stateHash: sha256Hex(state),
+        userId: user._id,
         consumedAt: null,
         expiresAt: { $gt: new Date() },
       },
@@ -65,9 +70,16 @@ export async function GET(
       });
     }
 
-    const tokenData = await exchangeMetaCodeForLongLivedToken(code);
-    const discovered = await discoverMetaAccounts(tokenData.accessToken, tokenData.expiresAt);
+    await authorizeWorkspace({
+      user,
+      workspaceId: stateRecord.workspaceId.toString(),
+      permission: 'social:manage',
+    });
     const requestedProvider = stateRecord.provider;
+    const unifiedInstagram = requestedProvider === 'instagram' && Boolean(getEnv().META_IG_CONFIG_ID);
+    const tokenData = await exchangeMetaCodeForLongLivedToken(code, unifiedInstagram);
+    const discoverAccounts = unifiedInstagram ? discoverUnifiedInstagramAccounts : discoverMetaAccounts;
+    const discovered = await discoverAccounts(tokenData.accessToken, tokenData.expiresAt);
 
     const targetAccounts =
       requestedProvider === 'facebook' || requestedProvider === 'instagram'
@@ -76,7 +88,9 @@ export async function GET(
 
     if (targetAccounts.length === 0) {
       const errorMsg =
-        requestedProvider === 'instagram'
+        unifiedInstagram
+          ? 'No Instagram Professional accounts were shared. Select an eligible Business or Creator account during login and try again.'
+          : requestedProvider === 'instagram'
           ? 'Authorized successfully, but no Instagram Professional (Business/Creator) account was found linked to your selected Facebook Page. Link your Instagram Professional account to a Facebook Page in Meta and try again.'
           : 'Authorized successfully, but no eligible Facebook Pages were returned. Verify Page access permissions in Meta.';
       return redirectWithStatus(appUrl, stateRecord.returnTo || '/accounts', {
