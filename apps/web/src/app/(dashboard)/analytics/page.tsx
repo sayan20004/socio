@@ -86,7 +86,7 @@ export default function AnalyticsPage() {
     if (activeWorkspace?.id) void loadAnalytics();
   }, [activeWorkspace?.id, loadAnalytics]);
 
-  const handleSync = async () => {
+  const handleSync = useCallback(async () => {
     setSyncing(true);
     setNotice(null);
     try {
@@ -107,10 +107,23 @@ export default function AnalyticsPage() {
         });
       }
       void loadAnalytics();
+    } catch {
+      setNotice({ tone: 'danger', text: 'Could not sync insights. Try again.' });
     } finally {
       setSyncing(false);
     }
-  };
+  }, [loadAnalytics]);
+
+  useEffect(() => {
+    if (!activeWorkspace?.id) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('platform') !== 'instagram' || !url.searchParams.get('connected')) return;
+
+    url.searchParams.delete('platform');
+    url.searchParams.delete('connected');
+    window.history.replaceState(null, '', url);
+    void handleSync();
+  }, [activeWorkspace?.id, handleSync]);
 
   return (
     <div>

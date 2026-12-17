@@ -142,7 +142,10 @@ export async function GET(
       },
     });
 
-    return redirectWithStatus(appUrl, stateRecord.returnTo || '/accounts', {
+    const destination = requestedProvider === 'instagram' && stateRecord.returnTo === '/accounts'
+      ? '/analytics'
+      : stateRecord.returnTo || '/accounts';
+    return redirectWithStatus(appUrl, destination, {
       connected: String(connectedCount),
       platform: requestedProvider,
     });

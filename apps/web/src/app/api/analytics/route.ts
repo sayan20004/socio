@@ -108,8 +108,13 @@ export async function GET(req: NextRequest) {
 
     // Historical trend series (grouped by UTC day, preserving null where unavailable)
     const dayMap = new Map<string, { date: string; reach: number | null; engagement: number | null }>();
-    for (const s of snapshots.filter((x) => x.scope === 'account').reverse()) {
+    const seenAccountDays = new Set<string>();
+    for (const s of snapshots) {
+      if (s.scope !== 'account') continue;
       const date = s.collectedAt.toISOString().slice(0, 10);
+      const accountDay = `${s.socialAccountId}:${date}`;
+      if (seenAccountDays.has(accountDay)) continue;
+      seenAccountDays.add(accountDay);
       const curr = dayMap.get(date) ?? { date, reach: null, engagement: null };
       if (typeof s.metrics.reach === 'number') curr.reach = (curr.reach ?? 0) + s.metrics.reach;
       if (typeof s.metrics.engagement === 'number') {
@@ -123,7 +128,7 @@ export async function GET(req: NextRequest) {
       totals,
       accountComparison,
       postPerformance,
-      trend: Array.from(dayMap.values()),
+      trend: Array.from(dayMap.values()).reverse(),
     });
   } catch (err) {
     return handleRouteError(err);

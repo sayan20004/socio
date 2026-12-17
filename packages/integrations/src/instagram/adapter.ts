@@ -305,9 +305,9 @@ export class InstagramProfessionalAdapter implements SocialPlatformAdapter {
     const until = Math.floor(periodEnd.getTime() / 1000);
 
     const insRes = await metaGraphFetch<{
-      data?: Array<{ name: string; total_value?: { value?: number }; values?: Array<{ value?: number }> }>;
+      data?: Array<{ name: string; total_value?: { value?: number } }>;
     }>(
-      `${base}/${encodeURIComponent(providerAccountId)}/insights?metric=reach,profile_views&period=day&since=${since}&until=${until}&access_token=${encodeURIComponent(credentials.accessToken)}`
+      `${base}/${encodeURIComponent(providerAccountId)}/insights?metric=reach,profile_views,total_interactions&metric_type=total_value&period=day&since=${since}&until=${until}&access_token=${encodeURIComponent(credentials.accessToken)}`
     );
 
     if (!insRes.ok) {
@@ -317,18 +317,11 @@ export class InstagramProfessionalAdapter implements SocialPlatformAdapter {
     }
 
     for (const row of insRes.data.data ?? []) {
-      const vals = (row.values ?? [])
-        .map((v) => v.value)
-        .filter((v): v is number => typeof v === 'number');
-      const total =
-        vals.length > 0
-          ? vals.reduce((a, b) => a + b, 0)
-          : typeof row.total_value?.value === 'number'
-            ? row.total_value.value
-            : null;
-      if (total === null) continue;
+      const total = row.total_value?.value;
+      if (typeof total !== 'number') continue;
       if (row.name === 'reach') metrics.reach = total;
       if (row.name === 'profile_views') metrics.profileVisits = total;
+      if (row.name === 'total_interactions') metrics.engagement = total;
     }
 
     return {
