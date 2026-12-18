@@ -90,3 +90,78 @@ export function toLocalDateTimeInput(date = new Date(Date.now() + 60 * 60_000)):
     date.getHours()
   )}:${pad(date.getMinutes())}`;
 }
+
+function getTimeZoneParts(date: Date, timezone: string): Record<string, number> {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).formatToParts(date);
+  const map: Record<string, number> = {};
+  for (const p of parts) {
+    if (p.type !== 'literal') map[p.type] = Number(p.value);
+  }
+  if (map.hour === 24) map.hour = 0;
+  return map;
+}
+
+function getTimeZoneOffsetMs(utcMs: number, timezone: string): number {
+  const roundedMs = Math.floor(utcMs / 1000) * 1000;
+  const parts = getTimeZoneParts(new Date(roundedMs), timezone);
+  const asUtc = Date.UTC(
+    parts.year ?? 0,
+    (parts.month ?? 1) - 1,
+    parts.day ?? 1,
+    parts.hour ?? 0,
+    parts.minute ?? 0,
+    parts.second ?? 0
+  );
+  return asUtc - roundedMs;
+}
+
+export function toZonedDateTimeInput(
+  date = new Date(Date.now() + 60 * 60_000),
+  timezone = 'UTC'
+): string {
+  try {
+    const parts = getTimeZoneParts(date, timezone);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${parts.year}-${pad(parts.month ?? 1)}-${pad(parts.day ?? 1)}T${pad(
+      parts.hour ?? 0
+    )}:${pad(parts.minute ?? 0)}`;
+  } catch {
+    return toLocalDateTimeInput(date);
+  }
+}
+
+export function zonedDateTimeToIso(localDateTime: string, timezone = 'UTC'): string {
+  const trimmed = localDateTime.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(trimmed);
+  if (!match) {
+    const fallback = new Date(trimmed);
+    return Number.isNaN(fallback.getTime()) ? '' : fallback.toISOString();
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6] ?? '0');
+
+  try {
+    const naiveUtc = Date.UTC(year, month - 1, day, hour, minute, second);
+    const firstOffset = getTimeZoneOffsetMs(naiveUtc, timezone);
+    const candidate = naiveUtc - firstOffset;
+    const secondOffset = getTimeZoneOffsetMs(candidate, timezone);
+    return new Date(naiveUtc - secondOffset).toISOString();
+  } catch {
+    const fallback = new Date(trimmed);
+    return Number.isNaN(fallback.getTime()) ? '' : fallback.toISOString();
+  }
+}

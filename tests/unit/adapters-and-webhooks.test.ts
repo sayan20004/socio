@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildPrompts, runAIWorkflow } from '@social-ai/ai';
 import { resetEnvCache } from '@social-ai/config';
+import { postAudienceSchema } from '@social-ai/validation';
 import { computeOverallPostStatus } from '@social-ai/database';
 import {
   FacebookPageAdapter,
@@ -18,6 +19,20 @@ describe('Platform Adapters & Error Normalization', () => {
 
   it('allows text-only on Facebook Pages but requires media on Instagram Professional', () => {
     expect(fb.validatePost({ caption: 'Hello Page', hashtags: [], media: [] }).valid).toBe(true);
+    expect(
+      fb.validatePost({
+        caption: '',
+        hashtags: [],
+        media: [],
+        gifUrl: 'https://media.giphy.com/media/abc/giphy.gif',
+      }).valid
+    ).toBe(true);
+    expect(fb.validatePost({ caption: '', hashtags: [], media: [] }).valid).toBe(false);
+    expect(postAudienceSchema.safeParse({ type: 'public', countries: [] }).success).toBe(true);
+    expect(postAudienceSchema.safeParse({ type: 'restricted', countries: [] }).success).toBe(false);
+    expect(postAudienceSchema.safeParse({ type: 'restricted', countries: ['IN', 'US'] }).success).toBe(
+      true
+    );
     const igText = ig.validatePost({ caption: 'Hello IG', hashtags: [], media: [] });
     expect(igText.valid).toBe(false);
     expect(igText.errors[0]?.code).toBe('IG_MEDIA_REQUIRED');

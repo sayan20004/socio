@@ -113,6 +113,7 @@ export async function validateAndScheduleTargets(params: {
         sizeBytes: a.sizeBytes,
         mimeType: a.mimeType,
       })),
+      gifUrl: params.post.gifUrl ?? null,
       format: target.format ?? params.post.format,
     });
 

@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import { useWorkspace } from '@/components/workspace-context';
-import { Alert, Button, Card, LoadingBlock, PageHeader, Select } from '@/components/ui/primitives';
+import { Alert, Button, Card, LoadingBlock, PageHeader } from '@/components/ui/primitives';
 import { getStatusMeta } from '@/lib/utils';
 
 interface CalendarEvent {
@@ -37,7 +37,6 @@ export default function ContentCalendarPage() {
 
   const [view, setView] = useState<'month' | 'week'>('month');
   const [cursor, setCursor] = useState(() => new Date());
-  const [providerFilter, setProviderFilter] = useState('all');
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -48,8 +47,7 @@ export default function ContentCalendarPage() {
     try {
       const start = new Date(cursor.getFullYear(), cursor.getMonth() - 1, 1).toISOString();
       const end = new Date(cursor.getFullYear(), cursor.getMonth() + 2, 0).toISOString();
-      const params = new URLSearchParams({ start, end });
-      if (providerFilter !== 'all') params.set('provider', providerFilter);
+      const params = new URLSearchParams({ start, end, provider: 'facebook' });
       const res = await fetch(`/api/calendar?${params.toString()}`);
       if (res.ok) {
         const json = await res.json();
@@ -58,7 +56,7 @@ export default function ContentCalendarPage() {
     } finally {
       setLoading(false);
     }
-  }, [cursor, providerFilter]);
+  }, [cursor]);
 
   useEffect(() => {
     if (activeWorkspace?.id) void loadEvents();
@@ -142,15 +140,6 @@ export default function ContentCalendarPage() {
         description={`Displayed in ${tz}. Drag and drop scheduled items to reschedule atomically.`}
         actions={
           <>
-            <Select
-              value={providerFilter}
-              onChange={(e) => setProviderFilter(e.target.value)}
-              className="w-36"
-            >
-              <option value="all">All platforms</option>
-              <option value="facebook">Facebook</option>
-              <option value="instagram">Instagram</option>
-            </Select>
             <div className="inline-flex rounded-lg border border-line bg-white p-0.5 text-xs">
               <button
                 onClick={() => setView('month')}

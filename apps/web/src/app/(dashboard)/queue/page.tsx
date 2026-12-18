@@ -40,28 +40,64 @@ export default function PublishingQueuePage() {
   const [items, setItems] = useState<QueueItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('all');
-  const [providerFilter, setProviderFilter] = useState('all');
+  const [worker, setWorker] = useState<{ online: boolean; lastSeenAt: string | null }>({
+    online: false,
+    lastSeenAt: null,
+  });
   const [notice, setNotice] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
 
-  const loadQueue = useCallback(async () => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams();
-      if (statusFilter !== 'all') params.set('status', statusFilter);
-      if (providerFilter !== 'all') params.set('provider', providerFilter);
-      const res = await fetch(`/api/queue?${params.toString()}`);
-      if (res.ok) {
-        const json = await res.json();
-        setItems(json.items ?? []);
-      }
-    } finally {
-      setLoading(false);
+  useEffect(() => {
+    if (system?.queue) {
+      setWorker({
+        online: Boolean(system.queue.workerOnline),
+        lastSeenAt: system.queue.workerLastSeenAt ?? null,
+      });
     }
-  }, [statusFilter, providerFilter]);
+  }, [system?.queue]);
+
+  const loadQueue = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      try {
+        const params = new URLSearchParams();
+        if (statusFilter !== 'all') params.set('status', statusFilter);
+        params.set('provider', 'facebook');
+        const res = await fetch(`/api/queue?${params.toString()}`, { cache: 'no-store' });
+        if (res.ok) {
+          const json = await res.json();
+          setItems(json.items ?? []);
+          if (json.worker) {
+            setWorker({
+              online: Boolean(json.worker.online),
+              lastSeenAt: json.worker.lastSeenAt ?? null,
+            });
+          }
+        }
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [statusFilter]
+  );
 
   useEffect(() => {
     if (activeWorkspace?.id) void loadQueue();
   }, [activeWorkspace?.id, loadQueue]);
+
+  useEffect(() => {
+    const hasPendingNow = items.some(
+      (item) =>
+        item.status === 'publishing' ||
+        (item.status === 'scheduled' &&
+          item.scheduledAt &&
+          new Date(item.scheduledAt).getTime() <= Date.now())
+    );
+    if (!activeWorkspace?.id || !hasPendingNow) return;
+    const timer = setInterval(() => {
+      void loadQueue(true);
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [activeWorkspace?.id, items, loadQueue]);
 
   const handleAction = async (postId: string, targetId: string, action: 'cancel' | 'retry') => {
     setNotice(null);
@@ -86,11 +122,6 @@ export default function PublishingQueuePage() {
         description="Independent target status per social account. Partial failures are never concealed."
         actions={
           <>
-            <Select value={providerFilter} onChange={(e) => setProviderFilter(e.target.value)} className="w-32">
-              <option value="all">All platforms</option>
-              <option value="facebook">Facebook</option>
-              <option value="instagram">Instagram</option>
-            </Select>
             <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-40">
               <option value="all">All statuses</option>
               <option value="draft">Draft</option>
@@ -108,12 +139,11 @@ export default function PublishingQueuePage() {
         }
       />
 
-      <Alert tone={system?.database.connected ? 'success' : 'warning'} className="mb-5">
-        <strong>Queue backend:</strong>{' '}
-        {system?.database.connected
-          ? 'MongoDB durable job queue active (start apps/worker via npm run dev:worker)'
-          : 'MongoDB disconnected; publishing queue unavailable'}
-      </Alert>
+      {(!system?.database.connected || !worker.online) && !loading && (
+        <Alert tone="warning" className="mb-5">
+          Publishing service is temporarily offline. Scheduled posts will send automatically once it is back online.
+        </Alert>
+      )}
 
       {notice && (
         <Alert tone={notice.tone} className="mb-4">
@@ -127,7 +157,7 @@ export default function PublishingQueuePage() {
         <EmptyState
           icon={<Clock className="h-5 w-5" />}
           title="No publishing targets found"
-          description="Create a post and select Facebook or Instagram targets to see them tracked here."
+          description="Create a post and select a connected Facebook Page to see it tracked here."
           action={
             <Link href="/posts/new">
               <Button size="sm">Create Post</Button>

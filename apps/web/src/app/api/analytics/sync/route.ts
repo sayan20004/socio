@@ -20,6 +20,7 @@ export async function POST(req: NextRequest) {
 
     const filter: Record<string, unknown> = {
       workspaceId: ctx.workspace._id,
+      provider: 'facebook',
       status: { $in: ['connected', 'expiring_soon'] },
     };
     if (socialAccountId) filter._id = socialAccountId;
@@ -27,7 +28,7 @@ export async function POST(req: NextRequest) {
     const accounts = await SocialAccount.find(filter).select('+encryptedCredentials');
     if (accounts.length === 0) {
       throw new ValidationError(
-        'No connected social accounts found. Connect a Facebook Page or Instagram Professional account first.'
+        'No connected Facebook Pages found. Connect a Facebook Page first.'
       );
     }
 

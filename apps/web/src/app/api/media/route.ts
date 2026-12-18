@@ -80,7 +80,7 @@ export async function POST(req: NextRequest) {
 
     if (!isImage && !isVideo) {
       throw new ValidationError(
-        `Unsupported file type "${mimeType}". Allowed: JPEG, PNG, WebP, MP4, MOV, WebM.`
+        `Unsupported file type "${mimeType}". Allowed: JPEG, PNG, WebP, GIF, MP4, MOV, WebM.`
       );
     }
 

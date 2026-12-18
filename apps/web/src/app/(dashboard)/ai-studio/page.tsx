@@ -67,7 +67,7 @@ export default function AIStudioPage() {
   // Studio form
   const [workflow, setWorkflow] = useState<AIWorkflowType>('caption');
   const [prompt, setPrompt] = useState('');
-  const [platform, setPlatform] = useState<'facebook' | 'instagram' | 'both'>('both');
+  const [platform, setPlatform] = useState<'facebook'>('facebook');
   const [language, setLanguage] = useState<ContentLanguage>('en');
   const [tone, setTone] = useState('');
   const [count, setCount] = useState(3);
@@ -378,11 +378,9 @@ export default function AIStudioPage() {
                   <Select
                     id="ai-platform"
                     value={platform}
-                    onChange={(e) => setPlatform(e.target.value as typeof platform)}
+                    onChange={(e) => setPlatform(e.target.value as 'facebook')}
                   >
-                    <option value="both">Facebook & Instagram</option>
                     <option value="facebook">Facebook Page</option>
-                    <option value="instagram">Instagram Pro</option>
                   </Select>
                 </div>
                 <div>

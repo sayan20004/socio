@@ -71,6 +71,9 @@ export async function GET(
         caption: post.caption,
         hashtags: post.hashtags,
         mediaAssetIds: post.mediaAssetIds.map((m) => m.toString()),
+        gifUrl: post.gifUrl ?? null,
+        backgroundStyle: post.backgroundStyle ?? null,
+        audience: post.audience ?? { type: 'public', countries: [] },
         media: mediaWithUrls,
         campaign: post.campaign ?? null,
         tags: post.tags,
@@ -139,6 +142,14 @@ export async function PATCH(
       if (validCount === new Set(input.mediaAssetIds).size) {
         post.set('mediaAssetIds', input.mediaAssetIds);
       }
+    }
+    if (input.gifUrl !== undefined) post.gifUrl = input.gifUrl || null;
+    if (input.backgroundStyle !== undefined) post.backgroundStyle = input.backgroundStyle || null;
+    if (input.audience !== undefined) {
+      post.set('audience', {
+        type: input.audience.type,
+        countries: input.audience.type === 'restricted' ? input.audience.countries : [],
+      });
     }
     if (input.campaign !== undefined) post.campaign = input.campaign || null;
     if (input.tags !== undefined) post.tags = input.tags;

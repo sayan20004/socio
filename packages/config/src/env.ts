@@ -64,7 +64,7 @@ const envSchema = z.object({
   TOKEN_ENCRYPTION_KEY: z.string().optional(),
   MEDIA_SIGNING_SECRET: z.string().optional(),
 
-  WORKER_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(15000),
+  WORKER_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(5000),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(50).default(5),
   WORKER_LEASE_DURATION_MS: z.coerce.number().int().min(15000).default(120000),
 

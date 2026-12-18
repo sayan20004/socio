@@ -96,6 +96,40 @@ export const connectMetaTokenSchema = z.object({
 // --- Posts & Targets ---
 export const postFormatSchema = z.enum(['image', 'video', 'carousel', 'reel', 'text_only']);
 
+export const postAudienceSchema = z
+  .object({
+    type: z.enum(['public', 'restricted']).default('public'),
+    countries: z
+      .array(
+        z
+          .string()
+          .trim()
+          .toUpperCase()
+          .regex(/^[A-Z]{2}$/, 'Use ISO 2-letter country codes (e.g. IN, US).')
+      )
+      .max(25)
+      .default([]),
+  })
+  .superRefine((val, ctx) => {
+    if (val.type === 'restricted' && val.countries.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['countries'],
+        message: 'Select at least one country for a restricted audience.',
+      });
+    }
+  });
+
+export const gifUrlSchema = z
+  .string()
+  .trim()
+  .url('Enter a valid GIF URL starting with https://')
+  .max(2000)
+  .refine(
+    (u) => u.startsWith('https://') || u.startsWith('http://'),
+    'GIF URL must use http:// or https://'
+  );
+
 export const targetInputSchema = z.object({
   socialAccountId: objectIdSchema,
   captionOverride: z.string().max(63206).optional().nullable(),
@@ -111,6 +145,9 @@ export const createPostSchema = z.object({
   caption: z.string().max(63206).default(''),
   hashtags: z.array(z.string().trim().min(1).max(60)).max(30).default([]),
   mediaAssetIds: z.array(objectIdSchema).max(10).default([]),
+  gifUrl: gifUrlSchema.optional().nullable(),
+  backgroundStyle: z.string().trim().max(40).optional().nullable(),
+  audience: postAudienceSchema.optional(),
   campaign: z.string().trim().max(120).optional(),
   tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
   format: postFormatSchema.optional(),
@@ -204,12 +241,26 @@ export const analyticsSyncSchema = z.object({
   socialAccountId: objectIdSchema.optional(),
 });
 
+// --- Social Inbox ---
+export const inboxSyncSchema = z.object({
+  socialAccountId: objectIdSchema.optional(),
+});
+
+export const inboxReplySchema = z.object({
+  message: z.string().trim().min(1, 'Reply cannot be empty.').max(2000),
+});
+
+export const inboxUpdateSchema = z.object({
+  status: z.enum(['open', 'pending', 'resolved']),
+});
+
 // --- Allowed MIME & size constraints ---
 export const ALLOWED_IMAGE_MIMES = new Set([
   'image/jpeg',
   'image/jpg',
   'image/png',
   'image/webp',
+  'image/gif',
 ]);
 
 export const ALLOWED_VIDEO_MIMES = new Set(['video/mp4', 'video/quicktime', 'video/webm']);

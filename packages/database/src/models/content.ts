@@ -8,6 +8,7 @@ import type {
   MediaType,
   NormalizedProviderError,
   PostApprovalStatus,
+  PostAudience,
   PostOverallStatus,
   PublishJobStatus,
   SocialProvider,
@@ -70,6 +71,9 @@ export interface IPost {
   caption: string;
   hashtags: string[];
   mediaAssetIds: Types.ObjectId[];
+  gifUrl?: string | null;
+  backgroundStyle?: string | null;
+  audience: PostAudience;
   campaign?: string | null;
   tags: string[];
   format?: 'image' | 'video' | 'carousel' | 'reel' | 'text_only' | null;
@@ -89,6 +93,16 @@ const postSchema = new Schema<IPost>(
     caption: { type: String, default: '' },
     hashtags: { type: [String], default: [] },
     mediaAssetIds: [{ type: Schema.Types.ObjectId, ref: 'MediaAsset' }],
+    gifUrl: { type: String, default: null, trim: true },
+    backgroundStyle: { type: String, default: null, trim: true },
+    audience: {
+      type: {
+        type: String,
+        enum: ['public', 'restricted'],
+        default: 'public',
+      },
+      countries: { type: [String], default: [] },
+    },
     campaign: { type: String, default: null, trim: true },
     tags: { type: [String], default: [] },
     format: {
@@ -435,8 +449,41 @@ const hashtagSetSchema = new Schema<IHashtagSet>(
 );
 hashtagSetSchema.index({ workspaceId: 1, name: 1 });
 
+// --- Worker Heartbeats (live liveness tracking for independent apps/worker) ---
+export interface IWorkerHeartbeat {
+  _id: Types.ObjectId;
+  workerId: string;
+  lastSeenAt: Date;
+  pollIntervalMs: number;
+  lastJobsProcessed: number;
+  lastError?: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const workerHeartbeatSchema = new Schema<IWorkerHeartbeat>(
+  {
+    workerId: { type: String, required: true, unique: true, trim: true },
+    lastSeenAt: { type: Date, required: true, default: Date.now },
+    pollIntervalMs: { type: Number, required: true, default: 5000 },
+    lastJobsProcessed: { type: Number, default: 0 },
+    lastError: { type: String, default: null },
+  },
+  { timestamps: true, collection: 'worker_heartbeats' }
+);
+workerHeartbeatSchema.index({ lastSeenAt: -1 });
+
 export const MediaAsset: Model<IMediaAsset> =
   mongoose.models.MediaAsset ?? mongoose.model<IMediaAsset>('MediaAsset', mediaAssetSchema);
+const existingPost = mongoose.models.Post as Model<IPost> | undefined;
+if (
+  existingPost &&
+  (!existingPost.schema.path('audience') ||
+    !existingPost.schema.path('gifUrl') ||
+    !existingPost.schema.path('backgroundStyle'))
+) {
+  mongoose.deleteModel('Post');
+}
 export const Post: Model<IPost> =
   mongoose.models.Post ?? mongoose.model<IPost>('Post', postSchema);
 export const PostTarget: Model<IPostTarget> =
@@ -445,6 +492,10 @@ export const PublishJob: Model<IPublishJob> =
   mongoose.models.PublishJob ?? mongoose.model<IPublishJob>('PublishJob', publishJobSchema);
 export const Approval: Model<IApproval> =
   mongoose.models.Approval ?? mongoose.model<IApproval>('Approval', approvalSchema);
+const existingSnapshot = mongoose.models.AnalyticsSnapshot as Model<IAnalyticsSnapshot> | undefined;
+if (existingSnapshot && !existingSnapshot.schema.path('externalPostId')) {
+  mongoose.deleteModel('AnalyticsSnapshot');
+}
 export const AnalyticsSnapshot: Model<IAnalyticsSnapshot> =
   mongoose.models.AnalyticsSnapshot ??
   mongoose.model<IAnalyticsSnapshot>('AnalyticsSnapshot', analyticsSnapshotSchema);
@@ -453,3 +504,6 @@ export const AIGeneration: Model<IAIGeneration> =
   mongoose.model<IAIGeneration>('AIGeneration', aiGenerationSchema);
 export const HashtagSet: Model<IHashtagSet> =
   mongoose.models.HashtagSet ?? mongoose.model<IHashtagSet>('HashtagSet', hashtagSetSchema);
+export const WorkerHeartbeat: Model<IWorkerHeartbeat> =
+  mongoose.models.WorkerHeartbeat ??
+  mongoose.model<IWorkerHeartbeat>('WorkerHeartbeat', workerHeartbeatSchema);

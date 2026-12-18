@@ -4,7 +4,7 @@ import './globals.css';
 export const metadata: Metadata = {
   title: 'PulseDeck — AI Social Media Management Platform',
   description:
-    'Multi-tenant AI-powered social media management SaaS for Facebook Pages and Instagram Professional accounts.',
+    'Multi-tenant AI-powered social media management SaaS for Facebook Pages.',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

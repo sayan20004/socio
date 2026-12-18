@@ -11,7 +11,8 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "npm run dev --workspace=@social-ai/web",
+    "dev": "node scripts/dev.mjs",
+    "dev:web": "npm run dev --workspace=@social-ai/web",
     "dev:worker": "npm run dev --workspace=@social-ai/worker",
     "build": "npm run build --workspace=@social-ai/web && npm run build --workspace=@social-ai/worker",
     "build:web": "npm run build --workspace=@social-ai/web",

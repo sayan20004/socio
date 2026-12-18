@@ -14,6 +14,13 @@ export type SocialAccountStatus =
 
 export type MediaType = 'image' | 'video';
 
+export type PostAudienceType = 'public' | 'restricted';
+
+export interface PostAudience {
+  type: PostAudienceType;
+  countries: string[];
+}
+
 export type MediaFormatSupport = 'image' | 'video' | 'carousel' | 'reel' | 'story' | 'text_only';
 
 export interface PlatformCapabilities {
@@ -127,6 +134,8 @@ export interface SystemHealthStatus {
   queue: {
     mode: 'mongodb';
     status: string;
+    workerOnline: boolean;
+    workerLastSeenAt: string | null;
   };
   meta: {
     configured: boolean;

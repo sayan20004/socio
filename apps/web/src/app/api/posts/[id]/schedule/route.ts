@@ -10,6 +10,7 @@ import {
   requireWorkspace,
 } from '@/lib/api';
 import { validateAndScheduleTargets } from '@/lib/scheduling';
+import { getWorkerHeartbeatStatus } from '@/lib/server-status';
 
 export async function POST(
   req: NextRequest,
@@ -48,7 +49,12 @@ export async function POST(
       metadata: { scheduledAt: plannedAt.toISOString(), outcomes },
     });
 
-    return jsonOk({ outcomes });
+    const worker = await getWorkerHeartbeatStatus();
+    return jsonOk({
+      outcomes,
+      workerOnline: worker.online,
+      workerLastSeenAt: worker.lastSeenAt,
+    });
   } catch (err) {
     return handleRouteError(err);
   }

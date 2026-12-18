@@ -13,7 +13,10 @@ import { handleRouteError, jsonOk, parseJsonBody, requireWorkspace } from '@/lib
 export async function GET(req: NextRequest) {
   try {
     const ctx = await requireWorkspace(req, 'social:read');
-    const accounts = await SocialAccount.find({ workspaceId: ctx.workspace._id })
+    const accounts = await SocialAccount.find({
+      workspaceId: ctx.workspace._id,
+      provider: 'facebook',
+    })
       .sort({ createdAt: -1 })
       .lean();
 
@@ -50,7 +53,7 @@ export async function POST(req: NextRequest) {
     if (!isMetaConfigured()) {
       throw new IntegrationNotConfiguredError(
         'meta',
-        'Meta Graph API credentials are not configured. Set META_APP_ID and META_APP_SECRET in your environment to connect Facebook Pages and Instagram Professional accounts.'
+        'Meta Graph API credentials are not configured. Set META_APP_ID and META_APP_SECRET in your environment to connect Facebook Pages.'
       );
     }
 

@@ -51,7 +51,7 @@ export async function claimPublishJob(
     {
       _id: publishJobId,
       $or: [
-        { status: { $in: ['pending_enqueue', 'queued', 'retry_scheduled'] }, plannedAt: { $lte: now } },
+        { status: { $in: ['pending_enqueue', 'queued'] }, plannedAt: { $lte: now } },
         { status: 'retry_scheduled', nextAttemptAt: { $lte: now } },
       ],
     },
@@ -282,6 +282,7 @@ export async function processPublishJob(
       sizeBytes: a.sizeBytes,
       mimeType: a.mimeType,
     })),
+    gifUrl: post.gifUrl ?? null,
     format: target.format ?? post.format,
   });
 
@@ -291,7 +292,7 @@ export async function processPublishJob(
     return { outcome: 'failed', error: err };
   }
 
-  // Build signed short-lived URLs for platform ingestion
+  // Build signed URLs (and binary buffers for local Facebook uploads since Meta cannot reach localhost)
   const mediaItems: PublishMediaItem[] = [];
   for (const asset of assets) {
     const storage = getStorageProvider(asset.storageProvider);
@@ -301,11 +302,31 @@ export async function processPublishJob(
       workspaceId: asset.workspaceId.toString(),
       expiresInSec: 1800,
     });
+
+    let buffer: Buffer | undefined;
+    const isLocalUrl = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(url);
+    if (account.provider === 'facebook' && (asset.storageProvider === 'local' || isLocalUrl)) {
+      try {
+        buffer = await storage.getBuffer(asset.storageKey);
+      } catch {
+        const err: NormalizedProviderError = {
+          code: 'MEDIA_FILE_MISSING',
+          classification: 'permanent_error',
+          message: `Attached file "${asset.originalName}" could not be read from local storage. Re-upload it and retry.`,
+          retryable: false,
+        };
+        await failTargetAndJob(job, err, 'failed');
+        return { outcome: 'failed', error: err };
+      }
+    }
+
     mediaItems.push({
       url,
       mediaType: asset.mediaType,
       mimeType: asset.mimeType,
       sizeBytes: asset.sizeBytes,
+      buffer,
+      filename: asset.originalName,
       width: asset.width ?? null,
       height: asset.height ?? null,
       durationSec: asset.durationSec ?? null,
@@ -318,6 +339,8 @@ export async function processPublishJob(
     caption,
     hashtags,
     media: mediaItems,
+    gifUrl: post.gifUrl ?? null,
+    audience: post.audience ?? { type: 'public', countries: [] },
     format: target.format ?? post.format,
     idempotencyKey: job.idempotencyKey,
   });

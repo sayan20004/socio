@@ -6,10 +6,14 @@ import {
   INSTAGRAM_PROFESSIONAL_CAPABILITIES,
   metaGraphFetch,
   type AccountHealthResult,
+  type CommentMessageItem,
+  type ExternalCommentThread,
   type ExternalMediaInsight,
+  type FetchCommentsResult,
   type InsightsResult,
   type PublishRequest,
   type PublishResult,
+  type ReplyCommentResult,
   type SocialPlatformAdapter,
   type ValidationResult,
 } from '../adapters/types';
@@ -473,5 +477,166 @@ export class InstagramProfessionalAdapter implements SocialPlatformAdapter {
     }
 
     return { ok: true, items };
+  }
+
+  async fetchComments(
+    providerAccountId: string,
+    credentials: SocialCredentials,
+    accountUsername?: string | null,
+    limitPosts = 10
+  ): Promise<FetchCommentsResult> {
+    const base = this.getBaseUrl(credentials);
+    const mediaRes = await metaGraphFetch<{
+      data?: Array<{
+        id: string;
+        caption?: string;
+        permalink?: string;
+        timestamp?: string;
+        media_type?: string;
+        media_url?: string;
+        thumbnail_url?: string;
+        like_count?: number;
+        comments_count?: number;
+      }>;
+    }>(
+      `${base}/${encodeURIComponent(providerAccountId)}/media?fields=id,caption,permalink,timestamp,media_type,media_url,thumbnail_url,like_count,comments_count&limit=${limitPosts}&access_token=${encodeURIComponent(credentials.accessToken)}`
+    );
+    if (!mediaRes.ok) return { ok: false, error: mediaRes.error };
+
+    const threads: ExternalCommentThread[] = [];
+    const warnings: string[] = [];
+    const normalizedSelf = accountUsername?.toLowerCase() ?? null;
+
+    for (const media of mediaRes.data.data ?? []) {
+      const commentsRes = await metaGraphFetch<{
+        data?: Array<{
+          id: string;
+          text?: string;
+          username?: string;
+          timestamp?: string;
+          replies?: {
+            data?: Array<{
+              id: string;
+              text?: string;
+              username?: string;
+              timestamp?: string;
+            }>;
+          };
+        }>;
+      }>(
+        `${base}/${encodeURIComponent(media.id)}/comments?fields=${encodeURIComponent('id,text,username,timestamp,replies{id,text,username,timestamp}')}&limit=25&access_token=${encodeURIComponent(credentials.accessToken)}`
+      );
+
+      let commentRows: Array<{
+        id: string;
+        text?: string;
+        username?: string;
+        timestamp?: string;
+        replies?: {
+          data?: Array<{
+            id: string;
+            text?: string;
+            username?: string;
+            timestamp?: string;
+          }>;
+        };
+      }> = [];
+
+      if (commentsRes.ok) {
+        commentRows = commentsRes.data.data ?? [];
+      } else {
+        // Retry without replies edge in case token only allows reading top-level comments
+        const basicRes = await metaGraphFetch<{
+          data?: Array<{ id: string; text?: string; username?: string; timestamp?: string }>;
+        }>(
+          `${base}/${encodeURIComponent(media.id)}/comments?fields=id,text,username,timestamp&limit=25&access_token=${encodeURIComponent(credentials.accessToken)}`
+        );
+        if (!basicRes.ok) {
+          warnings.push(commentsRes.error.message);
+          continue;
+        }
+        commentRows = basicRes.data.data ?? [];
+      }
+
+      const postCaption = (media.caption ?? '').trim().slice(0, 500) || null;
+      const postPublishedAt = media.timestamp ? new Date(media.timestamp) : null;
+      const postLikeCount = typeof media.like_count === 'number' ? media.like_count : null;
+      const postCommentsCount = typeof media.comments_count === 'number' ? media.comments_count : null;
+      for (const c of commentRows) {
+        if (!c.id || !c.text) continue;
+        const cTime = c.timestamp ? new Date(c.timestamp) : new Date();
+        const cUser = c.username ?? null;
+        const messages: CommentMessageItem[] = [
+          {
+            externalId: c.id,
+            authorName: cUser ? `@${cUser}` : 'Instagram user',
+            authorUsername: cUser,
+            text: c.text,
+            isReply: false,
+            fromAccount: Boolean(normalizedSelf && cUser?.toLowerCase() === normalizedSelf),
+            timestamp: cTime,
+          },
+        ];
+
+        let lastAt = cTime;
+        for (const r of c.replies?.data ?? []) {
+          if (!r.id || !r.text) continue;
+          const rTime = r.timestamp ? new Date(r.timestamp) : cTime;
+          if (rTime.getTime() > lastAt.getTime()) lastAt = rTime;
+          const rUser = r.username ?? null;
+          messages.push({
+            externalId: r.id,
+            authorName: rUser ? `@${rUser}` : 'Instagram user',
+            authorUsername: rUser,
+            text: r.text,
+            isReply: true,
+            fromAccount: Boolean(normalizedSelf && rUser?.toLowerCase() === normalizedSelf),
+            timestamp: rTime,
+          });
+        }
+
+        threads.push({
+          externalThreadId: c.id,
+          externalPostId: media.id,
+          postCaption,
+          postPermalink: media.permalink ?? null,
+          postMediaUrl: media.media_url ?? null,
+          postThumbnailUrl: media.thumbnail_url ?? null,
+          postMediaType: media.media_type ?? null,
+          postLikeCount,
+          postCommentsCount,
+          postPublishedAt,
+          participantName: cUser ? `@${cUser}` : 'Instagram user',
+          participantUsername: cUser,
+          messages,
+          lastMessageAt: lastAt,
+        });
+      }
+    }
+
+    return { ok: true, threads, warnings: Array.from(new Set(warnings)) };
+  }
+
+  async replyToComment(
+    commentId: string,
+    message: string,
+    credentials: SocialCredentials
+  ): Promise<ReplyCommentResult> {
+    const base = this.getBaseUrl(credentials);
+    const body = new URLSearchParams({
+      message: message.trim(),
+      access_token: credentials.accessToken,
+    });
+    const res = await metaGraphFetch<{ id: string }>(
+      `${base}/${encodeURIComponent(commentId)}/replies`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString(),
+        stage: 'dispatch',
+      }
+    );
+    if (!res.ok) return { ok: false, error: res.error };
+    return { ok: true, replyId: res.data.id };
   }
 }

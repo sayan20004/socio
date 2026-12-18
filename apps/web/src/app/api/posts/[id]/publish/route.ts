@@ -9,6 +9,7 @@ import {
   requireWorkspace,
 } from '@/lib/api';
 import { validateAndScheduleTargets } from '@/lib/scheduling';
+import { getWorkerHeartbeatStatus } from '@/lib/server-status';
 
 export async function POST(
   req: NextRequest,
@@ -50,10 +51,14 @@ export async function POST(
       metadata: { outcomes },
     });
 
+    const worker = await getWorkerHeartbeatStatus();
     return jsonOk({
       outcomes,
-      message:
-        'Publishing job persisted and dispatched to the background worker. Check the Publishing Queue for independent per-platform outcomes.',
+      workerOnline: worker.online,
+      workerLastSeenAt: worker.lastSeenAt,
+      message: worker.online
+        ? 'Publishing job queued for immediate dispatch by the background worker.'
+        : 'Publishing job saved in MongoDB, but the background worker is offline. Start `npm run dev:worker` (or restart `npm run dev`) to publish it.',
     });
   } catch (err) {
     return handleRouteError(err);

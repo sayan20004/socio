@@ -30,7 +30,7 @@ const FEATURES = [
   {
     icon: Layers,
     title: 'Independent Multi-Account Publishing',
-    body: 'Publish to Facebook Pages and Instagram Professional accounts via official Meta APIs. Partial failures never mask each other.',
+    body: 'Publish to Facebook Pages via official Meta APIs with reliable scheduling and independent status tracking.',
   },
   {
     icon: BarChart3,
@@ -85,7 +85,7 @@ export default function MarketingHomePage() {
         <section className="mx-auto max-w-6xl px-4 pb-16 pt-20 sm:px-6 sm:pt-24 text-center">
           <div className="inline-flex items-center gap-2 rounded-full border border-brand-100 bg-brand-50 px-3 py-1 text-xs font-medium text-brand-700">
             <span className="h-1.5 w-1.5 rounded-full bg-brand-600" />
-            Official Meta Graph API • Facebook Pages & Instagram Professional
+            Official Meta Graph API • Facebook Pages
           </div>
           <h1 className="mx-auto mt-6 max-w-3xl text-4xl font-bold tracking-tight text-ink sm:text-5xl leading-[1.1]">
             Plan, create, approve, and publish social content with calm precision.

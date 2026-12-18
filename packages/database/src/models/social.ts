@@ -129,16 +129,37 @@ const webhookEventSchema = new Schema<IWebhookEvent>(
 
 webhookEventSchema.index({ provider: 1, eventKey: 1 }, { unique: true });
 
-// --- Conversations (Phase 8 Unified Social Inbox schema) ---
+// --- Conversations (Social Inbox comments & DMs) ---
+export interface IConversationMessage {
+  externalId: string;
+  authorName: string;
+  authorUsername?: string | null;
+  text: string;
+  isReply: boolean;
+  fromAccount: boolean;
+  timestamp: Date;
+}
+
 export interface IConversation {
   _id: Types.ObjectId;
   workspaceId: Types.ObjectId;
   socialAccountId: Types.ObjectId;
   provider: SocialProvider;
   externalThreadId: string;
+  externalPostId?: string | null;
+  postCaption?: string | null;
+  postPermalink?: string | null;
+  postMediaUrl?: string | null;
+  postThumbnailUrl?: string | null;
+  postMediaType?: string | null;
+  postLikeCount?: number | null;
+  postCommentsCount?: number | null;
+  postPublishedAt?: Date | null;
   channel: 'comment' | 'dm';
   participantName?: string | null;
+  participantUsername?: string | null;
   lastMessagePreview?: string | null;
+  messages?: IConversationMessage[];
   sentiment?: 'positive' | 'neutral' | 'negative' | 'unknown';
   status: 'open' | 'pending' | 'resolved';
   assigneeUserId?: Types.ObjectId | null;
@@ -147,15 +168,39 @@ export interface IConversation {
   updatedAt: Date;
 }
 
+const conversationMessageSchema = new Schema<IConversationMessage>(
+  {
+    externalId: { type: String, required: true },
+    authorName: { type: String, required: true },
+    authorUsername: { type: String, default: null },
+    text: { type: String, required: true },
+    isReply: { type: Boolean, default: false },
+    fromAccount: { type: Boolean, default: false },
+    timestamp: { type: Date, required: true },
+  },
+  { _id: false }
+);
+
 const conversationSchema = new Schema<IConversation>(
   {
     workspaceId: { type: Schema.Types.ObjectId, ref: 'Workspace', required: true },
     socialAccountId: { type: Schema.Types.ObjectId, ref: 'SocialAccount', required: true },
     provider: { type: String, enum: ['facebook', 'instagram'], required: true },
     externalThreadId: { type: String, required: true },
+    externalPostId: { type: String, default: null },
+    postCaption: { type: String, default: null },
+    postPermalink: { type: String, default: null },
+    postMediaUrl: { type: String, default: null },
+    postThumbnailUrl: { type: String, default: null },
+    postMediaType: { type: String, default: null },
+    postLikeCount: { type: Number, default: null },
+    postCommentsCount: { type: Number, default: null },
+    postPublishedAt: { type: Date, default: null },
     channel: { type: String, enum: ['comment', 'dm'], required: true },
     participantName: { type: String, default: null },
+    participantUsername: { type: String, default: null },
     lastMessagePreview: { type: String, default: null },
+    messages: { type: [conversationMessageSchema], default: [] },
     sentiment: {
       type: String,
       enum: ['positive', 'neutral', 'negative', 'unknown'],
@@ -179,6 +224,14 @@ export const OAuthState: Model<IOAuthState> =
 export const WebhookEvent: Model<IWebhookEvent> =
   mongoose.models.WebhookEvent ??
   mongoose.model<IWebhookEvent>('WebhookEvent', webhookEventSchema);
+const existingConversation = mongoose.models.Conversation as Model<IConversation> | undefined;
+if (
+  existingConversation &&
+  (!existingConversation.schema.path('postMediaUrl') ||
+    !existingConversation.schema.path('postPublishedAt'))
+) {
+  mongoose.deleteModel('Conversation');
+}
 export const Conversation: Model<IConversation> =
   mongoose.models.Conversation ??
   mongoose.model<IConversation>('Conversation', conversationSchema);

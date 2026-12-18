@@ -1,8 +1,9 @@
 'use client';
 
 import React, { Suspense, useCallback, useEffect, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
-import { Activity, Facebook, Instagram, KeyRound, Link2, Unlink } from 'lucide-react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { Activity, Facebook, PenSquare, Unlink } from 'lucide-react';
 import { useWorkspace } from '@/components/workspace-context';
 import { PlatformPill } from '@/components/brand/logo';
 import {
@@ -11,14 +12,10 @@ import {
   Button,
   Card,
   EmptyState,
-  Input,
-  Label,
   LoadingBlock,
   PageHeader,
 } from '@/components/ui/primitives';
 import { formatDateInTz, getStatusMeta } from '@/lib/utils';
-
-type ConnectProvider = 'facebook' | 'instagram' | 'meta';
 
 interface AccountRecord {
   id: string;
@@ -41,30 +38,22 @@ interface AccountRecord {
 }
 
 function ConnectedAccountsInner() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const { activeWorkspace, system } = useWorkspace();
   const [accounts, setAccounts] = useState<AccountRecord[]>([]);
   const [metaConfigured, setMetaConfigured] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [connectingProvider, setConnectingProvider] = useState<ConnectProvider | null>(null);
-  const [showTokenConnect, setShowTokenConnect] = useState(false);
-  const [tokenInput, setTokenInput] = useState('');
-  const [tokenSaving, setTokenSaving] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'success' | 'danger' | 'warning'; text: string } | null>(null);
 
   useEffect(() => {
     const connected = searchParams.get('connected');
-    const platform = searchParams.get('platform');
     const err = searchParams.get('error');
     if (connected) {
-      const label =
-        platform === 'facebook'
-          ? 'Facebook Page'
-          : platform === 'instagram'
-            ? 'Instagram Professional account'
-            : 'social account';
-      setNotice({ tone: 'success', text: `Connected ${connected} ${label}(s) via Meta OAuth.` });
+      setNotice({
+        tone: 'success',
+        text: `Connected ${connected} Facebook Page(s). You can now create and publish posts.`,
+      });
     }
     if (err) setNotice({ tone: 'danger', text: err });
   }, [searchParams]);
@@ -75,7 +64,7 @@ function ConnectedAccountsInner() {
       const res = await fetch('/api/social/accounts');
       if (res.ok) {
         const json = await res.json();
-        setAccounts(json.accounts ?? []);
+        setAccounts((json.accounts ?? []).filter((a: AccountRecord) => a.provider === 'facebook'));
         setMetaConfigured(Boolean(json.metaConfigured));
       }
     } finally {
@@ -87,56 +76,27 @@ function ConnectedAccountsInner() {
     if (activeWorkspace?.id) void loadAccounts();
   }, [activeWorkspace?.id, loadAccounts]);
 
-  const handleConnect = async (provider: ConnectProvider) => {
-    setConnectingProvider(provider);
+  const handleConnectFacebook = async () => {
+    setConnecting(true);
     setNotice(null);
     try {
       const res = await fetch('/api/social/accounts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider, returnTo: '/accounts' }),
+        body: JSON.stringify({ provider: 'facebook', returnTo: '/accounts' }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setNotice({ tone: 'danger', text: data.error?.message ?? 'Could not initiate Meta OAuth.' });
+        setNotice({ tone: 'danger', text: data.error?.message ?? 'Could not initiate Facebook OAuth.' });
         return;
       }
       if (data.authorizationUrl) {
         window.location.href = data.authorizationUrl;
       }
-    } finally {
-      setConnectingProvider(null);
-    }
-  };
-
-  const handleConnectToken = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!tokenInput.trim()) return;
-    setTokenSaving(true);
-    setNotice(null);
-    try {
-      const res = await fetch('/api/social/accounts/token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ accessToken: tokenInput.trim(), provider: 'instagram' }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setNotice({ tone: 'danger', text: data.error?.message ?? 'Could not verify token.' });
-        return;
-      }
-      setTokenInput('');
-      setShowTokenConnect(false);
-      await loadAccounts();
-      if (data.redirectTo) {
-        router.push(data.redirectTo);
-      } else {
-        setNotice({ tone: 'success', text: `Connected ${data.connected ?? 1} Instagram account(s).` });
-      }
     } catch {
-      setNotice({ tone: 'danger', text: 'Could not reach the server. Try again.' });
+      setNotice({ tone: 'danger', text: 'Unable to reach server. Make sure npm run dev is running.' });
     } finally {
-      setTokenSaving(false);
+      setConnecting(false);
     }
   };
 
@@ -159,7 +119,7 @@ function ConnectedAccountsInner() {
     }
     setNotice({
       tone: data.warning ? 'warning' : 'success',
-      text: data.warning ?? 'Account disconnected and stored credentials removed.',
+      text: data.warning ?? 'Facebook Page disconnected and stored credentials removed.',
     });
     void loadAccounts();
   };
@@ -168,31 +128,18 @@ function ConnectedAccountsInner() {
     <div>
       <PageHeader
         title="Connected Accounts"
-        description="Official Meta OAuth for Facebook Pages and linked Instagram Professional accounts. Tokens are encrypted at rest with AES-256-GCM."
+        description="Connect your Facebook Page via official Meta OAuth to create, schedule, and publish posts."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              loading={connectingProvider === 'facebook'}
-              disabled={connectingProvider !== null && connectingProvider !== 'facebook'}
-              onClick={() => void handleConnect('facebook')}
-            >
-              <Facebook className="h-4 w-4 text-blue-600" /> Connect Facebook
-            </Button>
-            <Button
-              variant="outline"
-              loading={connectingProvider === 'instagram'}
-              disabled={connectingProvider !== null && connectingProvider !== 'instagram'}
-              onClick={() => void handleConnect('instagram')}
-            >
-              <Instagram className="h-4 w-4 text-pink-600" /> Connect Instagram
-            </Button>
-            <Button
-              loading={connectingProvider === 'meta'}
-              disabled={connectingProvider !== null && connectingProvider !== 'meta'}
-              onClick={() => void handleConnect('meta')}
-            >
-              <Link2 className="h-4 w-4" /> Connect Both
+            {accounts.length > 0 && (
+              <Link href="/posts/new">
+                <Button variant="outline">
+                  <PenSquare className="h-4 w-4" /> Create Post
+                </Button>
+              </Link>
+            )}
+            <Button loading={connecting} onClick={() => void handleConnectFacebook()}>
+              <Facebook className="h-4 w-4" /> Connect Facebook Page
             </Button>
           </div>
         }
@@ -213,69 +160,20 @@ function ConnectedAccountsInner() {
       )}
 
       {loading ? (
-        <LoadingBlock label="Loading connected accounts..." />
+        <LoadingBlock label="Loading connected Facebook Pages..." />
       ) : accounts.length === 0 ? (
-        <div className="space-y-4">
-          <div className="grid gap-4 md:grid-cols-2">
-            <Card className="p-6 flex flex-col justify-between gap-4">
-              <div>
-                <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
-                  <Facebook className="h-5 w-5" />
-                </div>
-                <h3 className="text-sm font-semibold text-ink">Facebook Page</h3>
-                <p className="mt-1 text-xs text-muted leading-relaxed">
-                  Connect one or more Facebook Pages you manage to publish posts, images, videos, and
-                  sync Page insights.
-                </p>
-              </div>
-              <Button
-                variant="outline"
-                loading={connectingProvider === 'facebook'}
-                disabled={connectingProvider !== null && connectingProvider !== 'facebook'}
-                onClick={() => void handleConnect('facebook')}
-              >
-                <Facebook className="h-4 w-4 text-blue-600" /> Connect Facebook Page
-              </Button>
-            </Card>
-
-            <Card className="p-6 flex flex-col justify-between gap-4">
-              <div>
-                <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-pink-50 text-pink-600">
-                  <Instagram className="h-5 w-5" />
-                </div>
-                <h3 className="text-sm font-semibold text-ink">Instagram Professional</h3>
-                <p className="mt-1 text-xs text-muted leading-relaxed">
-                  Connect an Instagram Business or Creator account linked to your Facebook Page.
-                  Opens official Meta (Facebook) login to verify linked Page access.
-                </p>
-              </div>
-              <Button
-                variant="outline"
-                loading={connectingProvider === 'instagram'}
-                disabled={connectingProvider !== null && connectingProvider !== 'instagram'}
-                onClick={() => void handleConnect('instagram')}
-              >
-                <Instagram className="h-4 w-4 text-pink-600" /> Connect Instagram Account
-              </Button>
-            </Card>
-          </div>
-
+        <Card className="p-6">
           <EmptyState
-            icon={<Link2 className="h-5 w-5" />}
-            title="Want to connect both at once?"
-            description="Authorize both your Facebook Pages and their linked Instagram Professional accounts in a single Meta OAuth flow."
+            icon={<Facebook className="h-5 w-5 text-blue-600" />}
+            title="No Facebook Page connected yet"
+            description="Connect your Facebook Page via official Meta OAuth to start creating, scheduling, and publishing posts directly from PulseDeck."
             action={
-              <Button
-                size="sm"
-                loading={connectingProvider === 'meta'}
-                disabled={connectingProvider !== null && connectingProvider !== 'meta'}
-                onClick={() => void handleConnect('meta')}
-              >
-                Connect Facebook + Instagram Together
+              <Button size="sm" loading={connecting} onClick={() => void handleConnectFacebook()}>
+                <Facebook className="h-4 w-4" /> Connect Facebook Page
               </Button>
             }
           />
-        </div>
+        </Card>
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
           {accounts.map((acc) => {
@@ -289,8 +187,7 @@ function ConnectedAccountsInner() {
                       <Badge tone={meta.tone}>{meta.label}</Badge>
                     </div>
                     <div className="mt-1.5 flex items-center gap-2">
-                      <PlatformPill provider={acc.provider} size="xs" />
-                      {acc.username && <span className="text-xs text-muted">@{acc.username}</span>}
+                      <PlatformPill provider="facebook" size="xs" />
                     </div>
                   </div>
                 </div>
@@ -315,7 +212,12 @@ function ConnectedAccountsInner() {
 
                 {acc.lastError && <Alert tone="danger">{acc.lastError}</Alert>}
 
-                <div className="flex items-center gap-2 pt-2 border-t border-line">
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-line">
+                  <Link href="/posts/new">
+                    <Button size="sm">
+                      <PenSquare className="h-3.5 w-3.5" /> Create Post
+                    </Button>
+                  </Link>
                   <Button size="sm" variant="outline" onClick={() => void handleHealthCheck(acc.id)}>
                     <Activity className="h-3.5 w-3.5" /> Check Health
                   </Button>
@@ -330,53 +232,6 @@ function ConnectedAccountsInner() {
           })}
         </div>
       )}
-
-      <Card className="mt-6 p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold text-ink flex items-center gap-2">
-              <KeyRound className="h-4 w-4 text-pink-600" />
-              Connect Instagram with Access Token (Testing / Unified Login)
-            </h3>
-            <p className="mt-1 text-xs text-muted">
-              Getting an OAuth redirect error on localhost? Paste an access token from Meta App
-              Dashboard → <strong>API setup with Unified login → Generate access tokens</strong> to
-              connect your Instagram Professional account and jump straight to Analytics.
-            </p>
-          </div>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setShowTokenConnect((prev) => !prev)}
-          >
-            {showTokenConnect ? 'Hide' : 'Use Access Token'}
-          </Button>
-        </div>
-
-        {showTokenConnect && (
-          <form onSubmit={(e) => void handleConnectToken(e)} className="mt-4 space-y-3 border-t border-line pt-4">
-            <div>
-              <Label htmlFor="meta-ig-token">Instagram / Meta Access Token</Label>
-              <Input
-                id="meta-ig-token"
-                type="password"
-                required
-                placeholder="Paste EAA... or IG... access token (encrypted at rest with AES-256-GCM)"
-                value={tokenInput}
-                onChange={(e) => setTokenInput(e.target.value)}
-              />
-            </div>
-            <div className="flex items-center gap-2">
-              <Button type="submit" size="sm" loading={tokenSaving}>
-                <Instagram className="h-3.5 w-3.5" /> Connect & View Analytics
-              </Button>
-              <span className="text-[11px] text-muted">
-                Token is encrypted server-side and never returned by any API.
-              </span>
-            </div>
-          </form>
-        )}
-      </Card>
     </div>
   );
 }

@@ -127,7 +127,7 @@ export default function DashboardOverviewPage() {
         {!system?.meta.configured && (
           <Alert tone="warning" title="Meta API credentials not configured">
             Configure <code>META_APP_ID</code> and <code>META_APP_SECRET</code> to enable live
-            Facebook Page and Instagram Professional OAuth connections and publishing.{' '}
+            Facebook Page OAuth connections and publishing.{' '}
             <Link href="/accounts" className="font-semibold underline">
               View setup details
             </Link>
@@ -211,7 +211,7 @@ export default function DashboardOverviewPage() {
             <EmptyState
               icon={<CheckCircle2 className="h-5 w-5" />}
               title="No publishing activity yet"
-              description="Real publish outcomes from Facebook Pages and Instagram will appear here independently per account."
+              description="Real publish outcomes from your connected Facebook Pages will appear here."
             />
           ) : (
             <div className="divide-y divide-line">

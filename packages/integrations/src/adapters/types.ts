@@ -3,6 +3,7 @@ import type {
   MediaType,
   NormalizedProviderError,
   PlatformCapabilities,
+  PostAudience,
   SocialCredentials,
   SocialProvider,
 } from '@social-ai/types';
@@ -25,6 +26,8 @@ export interface PublishMediaItem {
   mediaType: MediaType;
   mimeType: string;
   sizeBytes: number;
+  buffer?: Buffer;
+  filename?: string;
   width?: number | null;
   height?: number | null;
   durationSec?: number | null;
@@ -36,6 +39,8 @@ export interface PublishRequest {
   caption: string;
   hashtags: string[];
   media: PublishMediaItem[];
+  gifUrl?: string | null;
+  audience?: PostAudience;
   format?: 'image' | 'video' | 'carousel' | 'reel' | 'text_only' | null;
   idempotencyKey: string;
 }
@@ -71,6 +76,41 @@ export interface ExternalMediaInsight {
   rawAvailabilityNotes?: string;
 }
 
+export interface CommentMessageItem {
+  externalId: string;
+  authorName: string;
+  authorUsername: string | null;
+  text: string;
+  isReply: boolean;
+  fromAccount: boolean;
+  timestamp: Date;
+}
+
+export interface ExternalCommentThread {
+  externalThreadId: string;
+  externalPostId: string;
+  postCaption: string | null;
+  postPermalink: string | null;
+  postMediaUrl: string | null;
+  postThumbnailUrl: string | null;
+  postMediaType: string | null;
+  postLikeCount: number | null;
+  postCommentsCount: number | null;
+  postPublishedAt: Date | null;
+  participantName: string;
+  participantUsername: string | null;
+  messages: CommentMessageItem[];
+  lastMessageAt: Date;
+}
+
+export type FetchCommentsResult =
+  | { ok: true; threads: ExternalCommentThread[]; warnings: string[] }
+  | { ok: false; error: NormalizedProviderError };
+
+export type ReplyCommentResult =
+  | { ok: true; replyId: string }
+  | { ok: false; error: NormalizedProviderError };
+
 export interface ValidationResult {
   valid: boolean;
   errors: NormalizedProviderError[];
@@ -83,6 +123,7 @@ export interface SocialPlatformAdapter {
     caption: string;
     hashtags: string[];
     media: Array<{ mediaType: MediaType; sizeBytes: number; mimeType: string }>;
+    gifUrl?: string | null;
     format?: 'image' | 'video' | 'carousel' | 'reel' | 'text_only' | null;
   }): ValidationResult;
   checkHealth(providerAccountId: string, credentials: SocialCredentials): Promise<AccountHealthResult>;

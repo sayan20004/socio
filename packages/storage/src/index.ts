@@ -46,18 +46,50 @@ function sanitizeKey(key: string): string {
 export class LocalStorageAdapter implements StorageProvider {
   public readonly providerName = 'local' as const;
   private readonly baseDir: string;
+  private readonly isDefaultBaseDir: boolean;
 
   constructor(baseDir?: string) {
+    this.isDefaultBaseDir = !baseDir;
     this.baseDir = path.resolve(process.cwd(), baseDir ?? getEnv().LOCAL_STORAGE_DIR);
   }
 
-  private resolvePath(key: string): string {
+  private resolvePathIn(base: string, key: string): string {
     const safe = sanitizeKey(key);
-    const resolved = path.resolve(this.baseDir, safe);
-    if (!resolved.startsWith(this.baseDir + path.sep)) {
+    const resolved = path.resolve(base, safe);
+    if (!resolved.startsWith(base + path.sep)) {
       throw new Error('Storage path traversal blocked.');
     }
     return resolved;
+  }
+
+  private resolvePath(key: string): string {
+    return this.resolvePathIn(this.baseDir, key);
+  }
+
+  private getReadableBaseDirs(): string[] {
+    if (!this.isDefaultBaseDir) return [this.baseDir];
+    const relDir = getEnv().LOCAL_STORAGE_DIR;
+    const candidates = [
+      this.baseDir,
+      path.resolve(process.cwd(), '../web', relDir),
+      path.resolve(process.cwd(), '..', relDir),
+      path.resolve(process.cwd(), '../..', relDir),
+      path.resolve(process.cwd(), '../../apps/web', relDir),
+    ];
+    return Array.from(new Set(candidates));
+  }
+
+  private async resolveExistingPath(key: string): Promise<string> {
+    for (const base of this.getReadableBaseDirs()) {
+      const candidate = this.resolvePathIn(base, key);
+      try {
+        await fs.access(candidate);
+        return candidate;
+      } catch {
+        // Try next candidate directory
+      }
+    }
+    return this.resolvePath(key);
   }
 
   async putObject(input: PutObjectInput): Promise<void> {
@@ -79,12 +111,12 @@ export class LocalStorageAdapter implements StorageProvider {
   }
 
   async getBuffer(key: string): Promise<Buffer> {
-    const filePath = this.resolvePath(key);
+    const filePath = await this.resolveExistingPath(key);
     return fs.readFile(filePath);
   }
 
   async deleteObject(key: string): Promise<void> {
-    const filePath = this.resolvePath(key);
+    const filePath = await this.resolveExistingPath(key);
     try {
       await fs.unlink(filePath);
     } catch (err) {
@@ -93,8 +125,8 @@ export class LocalStorageAdapter implements StorageProvider {
   }
 
   async exists(key: string): Promise<boolean> {
-    const filePath = this.resolvePath(key);
     try {
+      const filePath = await this.resolveExistingPath(key);
       await fs.access(filePath);
       return true;
     } catch {

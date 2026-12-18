@@ -22,17 +22,18 @@ export async function GET(req: NextRequest) {
     const since = new Date(Date.now() - rangeDays * 86400_000);
     const snapFilter: Record<string, unknown> = {
       workspaceId: ctx.workspace._id,
+      provider: 'facebook',
       collectedAt: { $gte: since },
     };
     if (socialAccountId) snapFilter.socialAccountId = socialAccountId;
 
     const [accounts, snapshots, recentTargets] = await Promise.all([
       SocialAccount.find(
-        { workspaceId: ctx.workspace._id },
+        { workspaceId: ctx.workspace._id, provider: 'facebook' },
         { accountName: 1, provider: 1, status: 1, username: 1 }
       ).lean(),
       AnalyticsSnapshot.find(snapFilter).sort({ collectedAt: -1 }).limit(500).lean(),
-      PostTarget.find({ workspaceId: ctx.workspace._id, status: 'published' })
+      PostTarget.find({ workspaceId: ctx.workspace._id, provider: 'facebook', status: 'published' })
         .sort({ publishedAt: -1 })
         .limit(50)
         .lean(),
@@ -108,9 +109,9 @@ export async function GET(req: NextRequest) {
         return {
           targetId: `ext:${snap.externalPostId ?? snap._id.toString()}`,
           postId: null,
-          title: snap.externalTitle || 'Instagram post',
+          title: snap.externalTitle || 'Facebook post',
           provider: snap.provider,
-          accountName: acc?.accountName ?? 'Instagram',
+          accountName: acc?.accountName ?? 'Facebook',
           permalink: snap.externalPermalink ?? null,
           publishedAt: (snap.publishedAt ?? snap.periodStart)?.toISOString() ?? null,
           reach: snap.metrics.reach ?? null,

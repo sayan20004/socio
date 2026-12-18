@@ -1,17 +1,63 @@
 import { getEnv } from '@social-ai/config';
-import type { MediaType, NormalizedProviderError, SocialCredentials } from '@social-ai/types';
+import type {
+  MediaType,
+  NormalizedProviderError,
+  PostAudience,
+  SocialCredentials,
+} from '@social-ai/types';
 import {
   createNullMetrics,
   FACEBOOK_PAGE_CAPABILITIES,
   formatCaptionWithHashtags,
   metaGraphFetch,
   type AccountHealthResult,
+  type CommentMessageItem,
+  type ExternalCommentThread,
+  type FetchCommentsResult,
   type InsightsResult,
   type PublishRequest,
   type PublishResult,
+  type ReplyCommentResult,
   type SocialPlatformAdapter,
   type ValidationResult,
 } from '../adapters/types';
+
+function buildMediaFormData(params: {
+  accessToken: string;
+  buffer: Buffer;
+  mimeType: string;
+  filename?: string;
+  fields: Record<string, string>;
+  audience?: PostAudience;
+}): FormData {
+  const form = new FormData();
+  form.set('access_token', params.accessToken);
+  for (const [k, v] of Object.entries(params.fields)) {
+    form.set(k, v);
+  }
+  if (params.audience?.type === 'restricted' && params.audience.countries.length > 0) {
+    form.set(
+      'targeting',
+      JSON.stringify({
+        geo_locations: { countries: params.audience.countries },
+      })
+    );
+  }
+  const blob = new Blob([new Uint8Array(params.buffer)], { type: params.mimeType });
+  form.set('source', blob, params.filename || 'media');
+  return form;
+}
+
+function appendAudienceTargeting(body: URLSearchParams, audience?: PostAudience): void {
+  if (audience?.type === 'restricted' && audience.countries.length > 0) {
+    body.set(
+      'targeting',
+      JSON.stringify({
+        geo_locations: { countries: audience.countries },
+      })
+    );
+  }
+}
 
 export class FacebookPageAdapter implements SocialPlatformAdapter {
   public readonly provider = 'facebook' as const;
@@ -28,17 +74,18 @@ export class FacebookPageAdapter implements SocialPlatformAdapter {
     caption: string;
     hashtags: string[];
     media: Array<{ mediaType: MediaType; sizeBytes: number; mimeType: string }>;
+    gifUrl?: string | null;
     format?: 'image' | 'video' | 'carousel' | 'reel' | 'text_only' | null;
   }): ValidationResult {
     const errors: NormalizedProviderError[] = [];
     const caps = this.getCapabilities();
     const combined = formatCaptionWithHashtags(input.caption, input.hashtags);
 
-    if (!combined && input.media.length === 0) {
+    if (!combined && input.media.length === 0 && !input.gifUrl) {
       errors.push({
         code: 'FB_EMPTY_POST',
         classification: 'validation_error',
-        message: 'Facebook Page posts require text content or at least one media attachment.',
+        message: 'Facebook Page posts require text content, a GIF link, or at least one media attachment.',
         retryable: false,
       });
     }
@@ -124,7 +171,10 @@ export class FacebookPageAdapter implements SocialPlatformAdapter {
     const token = request.credentials.accessToken;
 
     if (request.media.length === 0) {
-      const body = new URLSearchParams({ message, access_token: token });
+      const body = new URLSearchParams({ access_token: token });
+      if (message) body.set('message', message);
+      if (request.gifUrl) body.set('link', request.gifUrl);
+      appendAudienceTargeting(body, request.audience);
       const res = await metaGraphFetch<{ id: string }>(
         `${base}/${encodeURIComponent(request.providerAccountId)}/feed`,
         {
@@ -145,38 +195,78 @@ export class FacebookPageAdapter implements SocialPlatformAdapter {
     if (request.media.length === 1) {
       const item = request.media[0]!;
       if (item.mediaType === 'video') {
-        const body = new URLSearchParams({
-          file_url: item.url,
-          description: message,
-          access_token: token,
-        });
-        const res = await metaGraphFetch<{ id: string }>(
-          `${base}/${encodeURIComponent(request.providerAccountId)}/videos`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: body.toString(),
-            stage: 'dispatch',
-          }
-        );
+        const res = item.buffer
+          ? await metaGraphFetch<{ id: string }>(
+              `${base}/${encodeURIComponent(request.providerAccountId)}/videos`,
+              {
+                method: 'POST',
+                body: buildMediaFormData({
+                  accessToken: token,
+                  buffer: item.buffer,
+                  mimeType: item.mimeType,
+                  filename: item.filename,
+                  fields: { description: message },
+                  audience: request.audience,
+                }),
+                timeoutMs: 60000,
+                stage: 'dispatch',
+              }
+            )
+          : await (() => {
+              const body = new URLSearchParams({
+                file_url: item.url,
+                description: message,
+                access_token: token,
+              });
+              appendAudienceTargeting(body, request.audience);
+              return metaGraphFetch<{ id: string }>(
+                `${base}/${encodeURIComponent(request.providerAccountId)}/videos`,
+                {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                  body: body.toString(),
+                  stage: 'dispatch',
+                }
+              );
+            })();
         if (!res.ok) return { ok: false, error: res.error };
         return { ok: true, providerPostId: res.data.id, permalink: null };
       }
 
-      const body = new URLSearchParams({
-        url: item.url,
-        caption: message,
-        access_token: token,
-      });
-      const res = await metaGraphFetch<{ id: string; post_id?: string }>(
-        `${base}/${encodeURIComponent(request.providerAccountId)}/photos`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: body.toString(),
-          stage: 'dispatch',
-        }
-      );
+      const res = item.buffer
+        ? await metaGraphFetch<{ id: string; post_id?: string }>(
+            `${base}/${encodeURIComponent(request.providerAccountId)}/photos`,
+            {
+              method: 'POST',
+              body: buildMediaFormData({
+                accessToken: token,
+                buffer: item.buffer,
+                mimeType: item.mimeType,
+                filename: item.filename,
+                fields: { caption: message },
+                audience: request.audience,
+              }),
+              timeoutMs: 30000,
+              stage: 'dispatch',
+            }
+          )
+        : await (() => {
+            const body = new URLSearchParams({
+              url: item.url,
+              caption: message,
+              access_token: token,
+            });
+            appendAudienceTargeting(body, request.audience);
+            return metaGraphFetch<{ id: string; post_id?: string }>(
+              `${base}/${encodeURIComponent(request.providerAccountId)}/photos`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: body.toString(),
+                stage: 'dispatch',
+              }
+            );
+          })();
       if (!res.ok) return { ok: false, error: res.error };
       const postId = res.data.post_id ?? res.data.id;
       return {
@@ -202,25 +292,44 @@ export class FacebookPageAdapter implements SocialPlatformAdapter {
 
     const mediaIds: string[] = [];
     for (const img of images) {
-      const uploadBody = new URLSearchParams({
-        url: img.url,
-        published: 'false',
-        access_token: token,
-      });
-      const uploadRes = await metaGraphFetch<{ id: string }>(
-        `${base}/${encodeURIComponent(request.providerAccountId)}/photos`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: uploadBody.toString(),
-          stage: 'pre_dispatch',
-        }
-      );
+      const uploadRes = img.buffer
+        ? await metaGraphFetch<{ id: string }>(
+            `${base}/${encodeURIComponent(request.providerAccountId)}/photos`,
+            {
+              method: 'POST',
+              body: buildMediaFormData({
+                accessToken: token,
+                buffer: img.buffer,
+                mimeType: img.mimeType,
+                filename: img.filename,
+                fields: { published: 'false' },
+              }),
+              timeoutMs: 30000,
+              stage: 'pre_dispatch',
+            }
+          )
+        : await (() => {
+            const uploadBody = new URLSearchParams({
+              url: img.url,
+              published: 'false',
+              access_token: token,
+            });
+            return metaGraphFetch<{ id: string }>(
+              `${base}/${encodeURIComponent(request.providerAccountId)}/photos`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: uploadBody.toString(),
+                stage: 'pre_dispatch',
+              }
+            );
+          })();
       if (!uploadRes.ok) return { ok: false, error: uploadRes.error };
       mediaIds.push(uploadRes.data.id);
     }
 
     const feedBody = new URLSearchParams({ message, access_token: token });
+    appendAudienceTargeting(feedBody, request.audience);
     mediaIds.forEach((id, idx) => {
       feedBody.append(`attached_media[${idx}]`, JSON.stringify({ media_fbid: id }));
     });
@@ -322,5 +431,131 @@ export class FacebookPageAdapter implements SocialPlatformAdapter {
     }
 
     return { ok: true, metrics };
+  }
+
+  async fetchComments(
+    providerAccountId: string,
+    credentials: SocialCredentials,
+    limitPosts = 10
+  ): Promise<FetchCommentsResult> {
+    const base = this.getBaseUrl();
+    const feedRes = await metaGraphFetch<{
+      data?: Array<{
+        id: string;
+        message?: string;
+        permalink_url?: string;
+        created_time?: string;
+        full_picture?: string;
+      }>;
+    }>(
+      `${base}/${encodeURIComponent(providerAccountId)}/feed?fields=id,message,permalink_url,created_time,full_picture&limit=${limitPosts}&access_token=${encodeURIComponent(credentials.accessToken)}`
+    );
+    if (!feedRes.ok) return { ok: false, error: feedRes.error };
+
+    const threads: ExternalCommentThread[] = [];
+    const warnings: string[] = [];
+
+    for (const post of feedRes.data.data ?? []) {
+      const commentsRes = await metaGraphFetch<{
+        data?: Array<{
+          id: string;
+          message?: string;
+          from?: { id?: string; name?: string };
+          created_time?: string;
+          comments?: {
+            data?: Array<{
+              id: string;
+              message?: string;
+              from?: { id?: string; name?: string };
+              created_time?: string;
+            }>;
+          };
+        }>;
+      }>(
+        `${base}/${encodeURIComponent(post.id)}/comments?fields=${encodeURIComponent('id,message,from{id,name},created_time,comments{id,message,from{id,name},created_time}')}&limit=25&access_token=${encodeURIComponent(credentials.accessToken)}`
+      );
+
+      if (!commentsRes.ok) {
+        warnings.push(commentsRes.error.message);
+        continue;
+      }
+
+      const postCaption = (post.message ?? '').trim().slice(0, 500) || null;
+      const postPublishedAt = post.created_time ? new Date(post.created_time) : null;
+      for (const c of commentsRes.data.data ?? []) {
+        if (!c.id || !c.message) continue;
+        const cTime = c.created_time ? new Date(c.created_time) : new Date();
+        const authorName = c.from?.name ?? 'Facebook user';
+        const messages: CommentMessageItem[] = [
+          {
+            externalId: c.id,
+            authorName,
+            authorUsername: null,
+            text: c.message,
+            isReply: false,
+            fromAccount: Boolean(c.from?.id && c.from.id === providerAccountId),
+            timestamp: cTime,
+          },
+        ];
+
+        let lastAt = cTime;
+        for (const r of c.comments?.data ?? []) {
+          if (!r.id || !r.message) continue;
+          const rTime = r.created_time ? new Date(r.created_time) : cTime;
+          if (rTime.getTime() > lastAt.getTime()) lastAt = rTime;
+          messages.push({
+            externalId: r.id,
+            authorName: r.from?.name ?? 'Facebook user',
+            authorUsername: null,
+            text: r.message,
+            isReply: true,
+            fromAccount: Boolean(r.from?.id && r.from.id === providerAccountId),
+            timestamp: rTime,
+          });
+        }
+
+        threads.push({
+          externalThreadId: c.id,
+          externalPostId: post.id,
+          postCaption,
+          postPermalink: post.permalink_url ?? `https://www.facebook.com/${post.id}`,
+          postMediaUrl: post.full_picture ?? null,
+          postThumbnailUrl: post.full_picture ?? null,
+          postMediaType: post.full_picture ? 'IMAGE' : 'TEXT',
+          postLikeCount: null,
+          postCommentsCount: null,
+          postPublishedAt,
+          participantName: authorName,
+          participantUsername: null,
+          messages,
+          lastMessageAt: lastAt,
+        });
+      }
+    }
+
+    return { ok: true, threads, warnings: Array.from(new Set(warnings)) };
+  }
+
+  async replyToComment(
+    commentId: string,
+    message: string,
+    credentials: SocialCredentials
+  ): Promise<ReplyCommentResult> {
+    const base = this.getBaseUrl();
+    const body = new URLSearchParams({
+      message: message.trim(),
+      access_token: credentials.accessToken,
+    });
+    const res = await metaGraphFetch<{ id: string }>(
+      `${base}/${encodeURIComponent(commentId)}/comments`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString(),
+        stage: 'dispatch',
+      }
+    );
+    if (!res.ok) return { ok: false, error: res.error };
+    return { ok: true, replyId: res.data.id };
   }
 }

@@ -1,8 +1,35 @@
 import os from 'node:os';
 import { getEnv, logger } from '@social-ai/config';
-import { connectToDatabase, disconnectDatabase } from '@social-ai/database';
+import { connectToDatabase, disconnectDatabase, WorkerHeartbeat } from '@social-ai/database';
 import { checkExpiringTokens } from './notifications/checker';
 import { runRecoverySweep } from './recovery/sweeper';
+
+async function recordHeartbeat(params: {
+  workerId: string;
+  pollIntervalMs: number;
+  lastJobsProcessed: number;
+  lastError: string | null;
+}) {
+  try {
+    await WorkerHeartbeat.findOneAndUpdate(
+      { workerId: params.workerId },
+      {
+        $set: {
+          lastSeenAt: new Date(),
+          pollIntervalMs: params.pollIntervalMs,
+          lastJobsProcessed: params.lastJobsProcessed,
+          lastError: params.lastError,
+        },
+      },
+      { upsert: true }
+    );
+  } catch (err) {
+    logger.warn('Failed to update worker heartbeat', {
+      workerId: params.workerId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
 
 async function main() {
   const env = getEnv();
@@ -15,6 +42,12 @@ async function main() {
 
   await connectToDatabase();
   logger.info('Worker connected to MongoDB');
+  await recordHeartbeat({
+    workerId,
+    pollIntervalMs: env.WORKER_POLL_INTERVAL_MS,
+    lastJobsProcessed: 0,
+    lastError: null,
+  });
 
   let running = true;
   let sweeping = false;
@@ -22,16 +55,24 @@ async function main() {
   const sweep = async () => {
     if (!running || sweeping) return;
     sweeping = true;
+    let jobsProcessed = 0;
+    let sweepError: string | null = null;
     try {
       const result = await runRecoverySweep(workerId);
+      jobsProcessed = result.jobsProcessed;
       if (result.jobsProcessed > 0 || result.staleLeasesFlagged > 0) {
         logger.info('Job sweep completed', { ...result });
       }
     } catch (err) {
-      logger.error('Job sweep error', {
-        error: err instanceof Error ? err.message : String(err),
-      });
+      sweepError = err instanceof Error ? err.message : String(err);
+      logger.error('Job sweep error', { error: sweepError });
     } finally {
+      await recordHeartbeat({
+        workerId,
+        pollIntervalMs: env.WORKER_POLL_INTERVAL_MS,
+        lastJobsProcessed: jobsProcessed,
+        lastError: sweepError,
+      });
       sweeping = false;
     }
   };
@@ -54,6 +95,11 @@ async function main() {
     running = false;
     clearInterval(pollTimer);
     clearInterval(tokenCheckTimer);
+    try {
+      await WorkerHeartbeat.deleteOne({ workerId });
+    } catch {
+      // Ignore cleanup failure on shutdown
+    }
     await disconnectDatabase();
     process.exit(0);
   };

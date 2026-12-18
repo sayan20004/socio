@@ -28,18 +28,24 @@ export async function GET(req: NextRequest) {
       recentOutcomes,
       recentGenerations,
     ] = await Promise.all([
-      SocialAccount.countDocuments({ workspaceId: wid, status: { $ne: 'disconnected' } }),
+      SocialAccount.countDocuments({
+        workspaceId: wid,
+        provider: 'facebook',
+        status: { $ne: 'disconnected' },
+      }),
       Post.countDocuments({ workspaceId: wid, overallStatus: 'draft' }),
-      PostTarget.countDocuments({ workspaceId: wid, status: 'scheduled' }),
-      PostTarget.countDocuments({ workspaceId: wid, status: 'published' }),
+      PostTarget.countDocuments({ workspaceId: wid, provider: 'facebook', status: 'scheduled' }),
+      PostTarget.countDocuments({ workspaceId: wid, provider: 'facebook', status: 'published' }),
       PostTarget.countDocuments({
         workspaceId: wid,
+        provider: 'facebook',
         status: { $in: ['failed', 'needs_reconciliation'] },
       }),
       Approval.countDocuments({ workspaceId: wid, decision: 'pending' }),
       UsageRecord.findOne({ workspaceId: wid, period, metric: 'ai_generations' }).lean(),
       PostTarget.find({
         workspaceId: wid,
+        provider: 'facebook',
         status: 'scheduled',
         scheduledAt: { $gte: new Date() },
       })
@@ -48,6 +54,7 @@ export async function GET(req: NextRequest) {
         .lean(),
       PostTarget.find({
         workspaceId: wid,
+        provider: 'facebook',
         status: { $in: ['published', 'failed', 'needs_reconciliation', 'publishing'] },
       })
         .sort({ updatedAt: -1 })
@@ -80,7 +87,7 @@ export async function GET(req: NextRequest) {
       return {
         id: t._id.toString(),
         postId: t.postId.toString(),
-        title: p?.title || (t.captionOverride ?? p?.caption ?? 'Untitled post').slice(0, 65),
+        title: p?.title || (t.captionOverride || p?.caption || 'Untitled post').slice(0, 65),
         provider: t.provider,
         accountName: a?.accountName ?? 'Account',
         status: t.status,

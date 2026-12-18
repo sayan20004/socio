@@ -121,7 +121,7 @@ export default function AnalyticsPage() {
   useEffect(() => {
     if (!activeWorkspace?.id) return;
     const url = new URL(window.location.href);
-    if (url.searchParams.get('platform') !== 'instagram' || !url.searchParams.get('connected')) return;
+    if (url.searchParams.get('platform') !== 'facebook' || !url.searchParams.get('connected')) return;
 
     url.searchParams.delete('platform');
     url.searchParams.delete('connected');
@@ -233,7 +233,7 @@ export default function AnalyticsPage() {
             <EmptyState
               icon={<BarChart3 className="h-5 w-5" />}
               title="No analytics snapshots collected yet"
-              description="Connect an eligible Facebook Page or Instagram Professional account with insights permissions, then click Sync Insights to collect real account and recent post metrics."
+              description="Connect an eligible Facebook Page with insights permissions, then click Sync Insights to collect real account and post metrics."
               action={
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <Button size="sm" loading={syncing} onClick={() => void handleSync()}>

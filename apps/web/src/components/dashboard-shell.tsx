@@ -36,7 +36,7 @@ const NAV_ITEMS = [
   { href: '/calendar', label: 'Content Calendar', icon: CalendarDays },
   { href: '/queue', label: 'Publishing Queue', icon: Clock },
   { href: '/media', label: 'Media Library', icon: ImageIcon },
-  { href: '/inbox', label: 'Social Inbox', icon: Inbox, badge: 'Soon' },
+  { href: '/inbox', label: 'Social Inbox', icon: Inbox },
   { href: '/analytics', label: 'Analytics', icon: BarChart3 },
   { href: '/accounts', label: 'Connected Accounts', icon: Link2 },
   { href: '/team', label: 'Clients and Team', icon: Users },
@@ -192,11 +192,6 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                 <Icon className={cn('h-4 w-4', active ? 'text-brand-600' : 'text-slate-400')} />
                 {item.label}
               </span>
-              {item.badge && (
-                <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
-                  {item.badge}
-                </span>
-              )}
             </Link>
           );
         })}

@@ -5,8 +5,34 @@ import {
   isMetaConfigured,
   isS3Configured,
 } from '@social-ai/config';
-import { connectToDatabase, getDatabaseHealth } from '@social-ai/database';
+import { connectToDatabase, getDatabaseHealth, WorkerHeartbeat } from '@social-ai/database';
 import type { SystemHealthStatus } from '@social-ai/types';
+
+export interface WorkerHeartbeatStatus {
+  online: boolean;
+  lastSeenAt: string | null;
+}
+
+export async function getWorkerHeartbeatStatus(
+  fallbackPollIntervalMs = getEnv().WORKER_POLL_INTERVAL_MS
+): Promise<WorkerHeartbeatStatus> {
+  try {
+    const latest = await WorkerHeartbeat.findOne({})
+      .sort({ lastSeenAt: -1 })
+      .lean();
+    if (!latest?.lastSeenAt) {
+      return { online: false, lastSeenAt: null };
+    }
+    const maxAgeMs = Math.max((latest.pollIntervalMs || fallbackPollIntervalMs) * 3, 45_000);
+    const online = Date.now() - new Date(latest.lastSeenAt).getTime() <= maxAgeMs;
+    return {
+      online,
+      lastSeenAt: new Date(latest.lastSeenAt).toISOString(),
+    };
+  } catch {
+    return { online: false, lastSeenAt: null };
+  }
+}
 
 export async function getSystemHealthStatus(): Promise<SystemHealthStatus> {
   const env = getEnv();
@@ -17,11 +43,18 @@ export async function getSystemHealthStatus(): Promise<SystemHealthStatus> {
   }
 
   const database = getDatabaseHealth();
+  const worker = database.connected
+    ? await getWorkerHeartbeatStatus(env.WORKER_POLL_INTERVAL_MS)
+    : { online: false, lastSeenAt: null };
   const queue = {
     mode: 'mongodb' as const,
-    status: database.connected
-      ? 'MongoDB durable job queue active (run worker via npm run dev:worker).'
-      : 'MongoDB disconnected; job queue unavailable.',
+    workerOnline: worker.online,
+    workerLastSeenAt: worker.lastSeenAt,
+    status: !database.connected
+      ? 'MongoDB disconnected; job queue unavailable.'
+      : worker.online
+        ? 'Worker online — MongoDB durable job queue active.'
+        : 'Worker offline — start apps/worker via npm run dev:worker (or restart npm run dev).',
   };
 
   return {

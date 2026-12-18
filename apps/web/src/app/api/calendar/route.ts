@@ -8,7 +8,6 @@ export async function GET(req: NextRequest) {
     const sp = req.nextUrl.searchParams;
     const startParam = sp.get('start');
     const endParam = sp.get('end');
-    const provider = sp.get('provider');
     const status = sp.get('status');
 
     const start = startParam ? new Date(startParam) : new Date(Date.now() - 35 * 86400_000);
@@ -16,9 +15,9 @@ export async function GET(req: NextRequest) {
 
     const filter: Record<string, unknown> = {
       workspaceId: ctx.workspace._id,
+      provider: 'facebook',
       scheduledAt: { $gte: start, $lte: end },
     };
-    if (provider === 'facebook' || provider === 'instagram') filter.provider = provider;
     if (status && status !== 'all') filter.status = status;
 
     const targets = await PostTarget.find(filter).sort({ scheduledAt: 1 }).lean();
@@ -38,7 +37,7 @@ export async function GET(req: NextRequest) {
         return {
           id: t._id.toString(),
           postId: t.postId.toString(),
-          title: post?.title || (t.captionOverride ?? post?.caption ?? 'Untitled post').slice(0, 60),
+          title: post?.title || (t.captionOverride || post?.caption || 'Untitled post').slice(0, 60),
           provider: t.provider,
           accountName: acc?.accountName ?? 'Account',
           status: t.status,

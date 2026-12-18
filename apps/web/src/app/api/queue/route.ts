@@ -1,16 +1,18 @@
 import type { NextRequest } from 'next/server';
 import { Post, PostTarget, PublishJob, SocialAccount } from '@social-ai/database';
 import { handleRouteError, jsonOk, requireWorkspace } from '@/lib/api';
+import { getWorkerHeartbeatStatus } from '@/lib/server-status';
 
 export async function GET(req: NextRequest) {
   try {
     const ctx = await requireWorkspace(req, 'post:read');
     const status = req.nextUrl.searchParams.get('status');
-    const provider = req.nextUrl.searchParams.get('provider');
 
-    const filter: Record<string, unknown> = { workspaceId: ctx.workspace._id };
+    const filter: Record<string, unknown> = {
+      workspaceId: ctx.workspace._id,
+      provider: 'facebook',
+    };
     if (status && status !== 'all') filter.status = status;
-    if (provider === 'facebook' || provider === 'instagram') filter.provider = provider;
 
     const targets = await PostTarget.find(filter)
       .sort({ scheduledAt: -1, updatedAt: -1 })
@@ -21,7 +23,7 @@ export async function GET(req: NextRequest) {
     const accountIds = Array.from(new Set(targets.map((t) => t.socialAccountId.toString())));
     const targetIds = targets.map((t) => t._id);
 
-    const [posts, accounts, jobs] = await Promise.all([
+    const [posts, accounts, jobs, worker] = await Promise.all([
       Post.find({ _id: { $in: postIds }, workspaceId: ctx.workspace._id }, { title: 1, caption: 1 }).lean(),
       SocialAccount.find(
         { _id: { $in: accountIds }, workspaceId: ctx.workspace._id },
@@ -30,6 +32,7 @@ export async function GET(req: NextRequest) {
       PublishJob.find({ postTargetId: { $in: targetIds }, workspaceId: ctx.workspace._id })
         .sort({ createdAt: -1 })
         .lean(),
+      getWorkerHeartbeatStatus(),
     ]);
 
     const postMap = new Map(posts.map((p) => [p._id.toString(), p]));
@@ -41,6 +44,7 @@ export async function GET(req: NextRequest) {
     }
 
     return jsonOk({
+      worker,
       items: targets.map((t) => {
         const post = postMap.get(t.postId.toString());
         const acc = accountMap.get(t.socialAccountId.toString());
@@ -49,7 +53,7 @@ export async function GET(req: NextRequest) {
           id: t._id.toString(),
           postId: t.postId.toString(),
           postTitle: post?.title ?? null,
-          captionPreview: (t.captionOverride ?? post?.caption ?? '').slice(0, 140),
+          captionPreview: (t.captionOverride || post?.caption || '').slice(0, 140),
           socialAccountId: t.socialAccountId.toString(),
           accountName: acc?.accountName ?? 'Disconnected account',
           accountStatus: acc?.status ?? 'disconnected',

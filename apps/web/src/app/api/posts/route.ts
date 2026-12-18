@@ -32,6 +32,7 @@ export async function GET(req: NextRequest) {
     const targets = await PostTarget.find({
       postId: { $in: posts.map((p) => p._id) },
       workspaceId: ctx.workspace._id,
+      provider: 'facebook',
     }).lean();
 
     const accountIds = Array.from(new Set(targets.map((t) => t.socialAccountId.toString())));
@@ -56,6 +57,9 @@ export async function GET(req: NextRequest) {
         caption: p.caption,
         hashtags: p.hashtags,
         mediaAssetIds: p.mediaAssetIds.map((id) => id.toString()),
+        gifUrl: p.gifUrl ?? null,
+        backgroundStyle: p.backgroundStyle ?? null,
+        audience: p.audience ?? { type: 'public', countries: [] },
         campaign: p.campaign ?? null,
         tags: p.tags,
         format: p.format ?? null,
@@ -120,6 +124,9 @@ export async function POST(req: NextRequest) {
       caption: input.caption,
       hashtags,
       mediaAssetIds: input.mediaAssetIds,
+      gifUrl: input.gifUrl || null,
+      backgroundStyle: input.backgroundStyle || null,
+      audience: input.audience ?? { type: 'public', countries: [] },
       campaign: input.campaign || null,
       tags: input.tags,
       format: input.format ?? null,

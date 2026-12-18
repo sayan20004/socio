@@ -25,6 +25,7 @@ import {
   Post,
   PostTarget,
   PublishJob,
+  WorkerHeartbeat,
 } from './models/content';
 
 export async function syncAllIndexes(): Promise<void> {
@@ -49,6 +50,7 @@ export async function syncAllIndexes(): Promise<void> {
     AnalyticsSnapshot,
     AIGeneration,
     HashtagSet,
+    WorkerHeartbeat,
   ];
   await Promise.all(models.map((m) => m.syncIndexes()));
 }
