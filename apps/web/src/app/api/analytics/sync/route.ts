@@ -1,7 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { decryptJson, ValidationError } from '@social-ai/config';
 import { AnalyticsSnapshot, PostTarget, SocialAccount } from '@social-ai/database';
-import { getPlatformAdapter } from '@social-ai/integrations';
+import { getPlatformAdapter, InstagramProfessionalAdapter } from '@social-ai/integrations';
 import type { SocialCredentials } from '@social-ai/types';
 import { analyticsSyncSchema } from '@social-ai/validation';
 import { handleRouteError, jsonOk, requireWorkspace } from '@/lib/api';
@@ -78,8 +78,10 @@ export async function POST(req: NextRequest) {
         .limit(10)
         .lean();
 
+      const trackedProviderIds = new Set<string>();
       for (const t of targets) {
         if (!t.providerPostId) continue;
+        trackedProviderIds.add(t.providerPostId);
         const postRes = await adapter.fetchPostInsights(t.providerPostId, credentials);
         if (postRes.ok && postRes.metrics) {
           await AnalyticsSnapshot.create({
@@ -87,6 +89,7 @@ export async function POST(req: NextRequest) {
             socialAccountId: account._id,
             postId: t.postId,
             postTargetId: t._id,
+            externalPostId: t.providerPostId,
             provider: account.provider,
             scope: 'post',
             metrics: postRes.metrics,
@@ -96,6 +99,40 @@ export async function POST(req: NextRequest) {
             source: 'meta_api',
           });
           syncedPosts += 1;
+        }
+      }
+
+      if (account.provider === 'instagram' && adapter instanceof InstagramProfessionalAdapter) {
+        const recentRes = await adapter.fetchRecentMediaInsights(
+          account.providerAccountId,
+          credentials,
+          10
+        );
+        if (recentRes.ok) {
+          for (const item of recentRes.items) {
+            if (trackedProviderIds.has(item.externalPostId)) continue;
+            await AnalyticsSnapshot.create({
+              workspaceId: account.workspaceId,
+              socialAccountId: account._id,
+              postId: null,
+              postTargetId: null,
+              externalPostId: item.externalPostId,
+              externalTitle: item.title,
+              externalPermalink: item.permalink,
+              publishedAt: item.publishedAt,
+              provider: 'instagram',
+              scope: 'post',
+              metrics: item.metrics,
+              periodStart: item.publishedAt ?? periodStart,
+              periodEnd,
+              collectedAt: new Date(),
+              source: 'meta_api',
+              rawAvailabilityNotes: item.rawAvailabilityNotes ?? null,
+            });
+            syncedPosts += 1;
+          }
+        } else {
+          errors.push(`${account.accountName} media: ${recentRes.error.message}`);
         }
       }
     }

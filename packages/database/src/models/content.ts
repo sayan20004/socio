@@ -302,6 +302,10 @@ export interface IAnalyticsSnapshot {
   socialAccountId: Types.ObjectId;
   postId?: Types.ObjectId | null;
   postTargetId?: Types.ObjectId | null;
+  externalPostId?: string | null;
+  externalTitle?: string | null;
+  externalPermalink?: string | null;
+  publishedAt?: Date | null;
   provider: SocialProvider;
   scope: 'account' | 'post';
   metrics: AnalyticsMetricValues;
@@ -319,6 +323,10 @@ const analyticsSnapshotSchema = new Schema<IAnalyticsSnapshot>(
     socialAccountId: { type: Schema.Types.ObjectId, ref: 'SocialAccount', required: true },
     postId: { type: Schema.Types.ObjectId, ref: 'Post', default: null },
     postTargetId: { type: Schema.Types.ObjectId, ref: 'PostTarget', default: null },
+    externalPostId: { type: String, default: null },
+    externalTitle: { type: String, default: null },
+    externalPermalink: { type: String, default: null },
+    publishedAt: { type: Date, default: null },
     provider: { type: String, enum: ['facebook', 'instagram'], required: true },
     scope: { type: String, enum: ['account', 'post'], required: true },
     metrics: {

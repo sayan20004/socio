@@ -78,8 +78,21 @@ export async function GET(
     const requestedProvider = stateRecord.provider;
     const unifiedInstagram = requestedProvider === 'instagram' && Boolean(getEnv().META_IG_CONFIG_ID);
     const tokenData = await exchangeMetaCodeForLongLivedToken(code, unifiedInstagram);
-    const discoverAccounts = unifiedInstagram ? discoverUnifiedInstagramAccounts : discoverMetaAccounts;
-    const discovered = await discoverAccounts(tokenData.accessToken, tokenData.expiresAt);
+
+    let discovered;
+    if (unifiedInstagram) {
+      discovered = await discoverUnifiedInstagramAccounts(tokenData.accessToken, tokenData.expiresAt);
+      if (discovered.length === 0) {
+        try {
+          const fallback = await discoverMetaAccounts(tokenData.accessToken, tokenData.expiresAt);
+          discovered = fallback.filter((acc) => acc.provider === 'instagram');
+        } catch {
+          // Keep original empty Unified Login result for clear error message below
+        }
+      }
+    } else {
+      discovered = await discoverMetaAccounts(tokenData.accessToken, tokenData.expiresAt);
+    }
 
     const targetAccounts =
       requestedProvider === 'facebook' || requestedProvider === 'instagram'

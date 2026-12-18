@@ -11,7 +11,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { BarChart3, RefreshCw, Sparkles } from 'lucide-react';
+import { BarChart3, ExternalLink, RefreshCw, Sparkles } from 'lucide-react';
 import { useWorkspace } from '@/components/workspace-context';
 import { PlatformPill } from '@/components/brand/logo';
 import {
@@ -29,6 +29,7 @@ interface AnalyticsResponse {
   rangeDays: number;
   totals: {
     reach: number | null;
+    impressions: number | null;
     engagement: number | null;
     followers: number | null;
     profileVisits: number | null;
@@ -37,9 +38,11 @@ interface AnalyticsResponse {
   accountComparison: Array<{
     id: string;
     accountName: string;
+    username: string | null;
     provider: 'facebook' | 'instagram';
     status: string;
     reach: number | null;
+    impressions: number | null;
     engagement: number | null;
     followers: number | null;
     collectedAt: string | null;
@@ -47,10 +50,11 @@ interface AnalyticsResponse {
   }>;
   postPerformance: Array<{
     targetId: string;
-    postId: string;
+    postId: string | null;
     title: string;
     provider: 'facebook' | 'instagram';
     accountName: string;
+    permalink: string | null;
     publishedAt: string | null;
     reach: number | null;
     engagement: number | null;
@@ -162,9 +166,9 @@ export default function AnalyticsPage() {
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4 mb-6">
             {[
               { label: 'Total Reach', value: data.totals.reach },
+              { label: 'Views / Impressions', value: data.totals.impressions },
               { label: 'Engagement', value: data.totals.engagement },
               { label: 'Followers', value: data.totals.followers },
-              { label: 'Profile Visits', value: data.totals.profileVisits },
             ].map((k) => (
               <Card key={k.label} className="p-5">
                 <p className="text-xs font-medium text-muted">{k.label}</p>
@@ -175,15 +179,70 @@ export default function AnalyticsPage() {
             ))}
           </div>
 
+          {data.accountComparison.length > 0 && (
+            <div className="mb-6 grid gap-4 md:grid-cols-2">
+              {data.accountComparison.map((acc) => (
+                <Card key={acc.id} className="p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-ink">{acc.accountName}</p>
+                      <div className="mt-1 flex items-center gap-2">
+                        <PlatformPill provider={acc.provider} size="xs" />
+                        {acc.username && <span className="text-xs text-muted">@{acc.username}</span>}
+                      </div>
+                    </div>
+                    <span className="text-[11px] text-muted">
+                      {acc.collectedAt
+                        ? formatDateInTz(acc.collectedAt, activeWorkspace?.timezone)
+                        : 'Not synced'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-2 text-xs">
+                    <div className="rounded-lg bg-slate-50 p-2">
+                      <p className="text-[10px] text-muted">Followers</p>
+                      <p className="mt-0.5 font-semibold text-ink tabular-nums">
+                        {formatNullableMetric(acc.followers)}
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 p-2">
+                      <p className="text-[10px] text-muted">Reach</p>
+                      <p className="mt-0.5 font-semibold text-ink tabular-nums">
+                        {formatNullableMetric(acc.reach)}
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 p-2">
+                      <p className="text-[10px] text-muted">Views</p>
+                      <p className="mt-0.5 font-semibold text-ink tabular-nums">
+                        {formatNullableMetric(acc.impressions)}
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 p-2">
+                      <p className="text-[10px] text-muted">Engagement</p>
+                      <p className="mt-0.5 font-semibold text-ink tabular-nums">
+                        {formatNullableMetric(acc.engagement)}
+                      </p>
+                    </div>
+                  </div>
+                  {acc.notes && <p className="text-[11px] text-amber-700">{acc.notes}</p>}
+                </Card>
+              ))}
+            </div>
+          )}
+
           {!data.totals.hasAnySnapshot ? (
             <EmptyState
               icon={<BarChart3 className="h-5 w-5" />}
               title="No analytics snapshots collected yet"
-              description="Connect an eligible Facebook Page or Instagram Professional account with insights permissions, publish posts, and click Sync Insights to collect real performance data."
+              description="Connect an eligible Facebook Page or Instagram Professional account with insights permissions, then click Sync Insights to collect real account and recent post metrics."
               action={
-                <Link href="/accounts">
-                  <Button size="sm">Manage Connected Accounts</Button>
-                </Link>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button size="sm" loading={syncing} onClick={() => void handleSync()}>
+                    <RefreshCw className="h-3.5 w-3.5" /> Sync Insights
+                  </Button>
+                  <Link href="/accounts">
+                    <Button size="sm" variant="outline">Manage Connected Accounts</Button>
+                  </Link>
+                </div>
               }
             />
           ) : (
@@ -217,13 +276,30 @@ export default function AnalyticsPage() {
                       <th className="px-4 py-2.5">Engagement</th>
                       <th className="px-4 py-2.5">Likes</th>
                       <th className="px-4 py-2.5">Comments</th>
+                      <th className="px-4 py-2.5">Shares</th>
+                      <th className="px-4 py-2.5">Saves</th>
                       <th className="px-4 py-2.5">Published</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
                     {data.postPerformance.map((row) => (
                       <tr key={row.targetId}>
-                        <td className="px-4 py-3 font-medium text-ink">{row.title}</td>
+                        <td className="px-4 py-3 font-medium text-ink">
+                          <div className="flex items-center gap-1.5 max-w-xs">
+                            <span className="truncate">{row.title}</span>
+                            {row.permalink && (
+                              <a
+                                href={row.permalink}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="shrink-0 text-muted hover:text-brand-600"
+                                title="Open post"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" />
+                              </a>
+                            )}
+                          </div>
+                        </td>
                         <td className="px-4 py-3">
                           <PlatformPill provider={row.provider} size="xs" />
                         </td>
@@ -231,6 +307,8 @@ export default function AnalyticsPage() {
                         <td className="px-4 py-3 tabular-nums">{formatNullableMetric(row.engagement)}</td>
                         <td className="px-4 py-3 tabular-nums">{formatNullableMetric(row.likes)}</td>
                         <td className="px-4 py-3 tabular-nums">{formatNullableMetric(row.comments)}</td>
+                        <td className="px-4 py-3 tabular-nums">{formatNullableMetric(row.shares)}</td>
+                        <td className="px-4 py-3 tabular-nums">{formatNullableMetric(row.saves)}</td>
                         <td className="px-4 py-3 text-muted">
                           {formatDateInTz(row.publishedAt, activeWorkspace?.timezone)}
                         </td>

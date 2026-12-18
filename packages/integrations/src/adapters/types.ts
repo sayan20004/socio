@@ -62,6 +62,15 @@ export interface InsightsResult {
   error?: NormalizedProviderError;
 }
 
+export interface ExternalMediaInsight {
+  externalPostId: string;
+  title: string;
+  permalink: string | null;
+  publishedAt: Date | null;
+  metrics: AnalyticsMetricValues;
+  rawAvailabilityNotes?: string;
+}
+
 export interface ValidationResult {
   valid: boolean;
   errors: NormalizedProviderError[];

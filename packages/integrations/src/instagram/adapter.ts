@@ -6,6 +6,7 @@ import {
   INSTAGRAM_PROFESSIONAL_CAPABILITIES,
   metaGraphFetch,
   type AccountHealthResult,
+  type ExternalMediaInsight,
   type InsightsResult,
   type PublishRequest,
   type PublishResult,
@@ -16,8 +17,11 @@ import {
 export class InstagramProfessionalAdapter implements SocialPlatformAdapter {
   public readonly provider = 'instagram' as const;
 
-  private getBaseUrl(): string {
-    return `https://graph.facebook.com/${getEnv().META_GRAPH_API_VERSION}`;
+  private getBaseUrl(credentials?: SocialCredentials): string {
+    const host = credentials?.apiHost === 'graph.instagram.com'
+      ? 'graph.instagram.com'
+      : 'graph.facebook.com';
+    return `https://${host}/${getEnv().META_GRAPH_API_VERSION}`;
   }
 
   getCapabilities() {
@@ -99,7 +103,7 @@ export class InstagramProfessionalAdapter implements SocialPlatformAdapter {
     }
 
     const res = await metaGraphFetch<{ id: string; username?: string }>(
-      `${this.getBaseUrl()}/${encodeURIComponent(providerAccountId)}?fields=id,username&access_token=${encodeURIComponent(credentials.accessToken)}`
+      `${this.getBaseUrl(credentials)}/${encodeURIComponent(providerAccountId)}?fields=id,username&access_token=${encodeURIComponent(credentials.accessToken)}`
     );
 
     if (!res.ok) {
@@ -126,12 +130,12 @@ export class InstagramProfessionalAdapter implements SocialPlatformAdapter {
 
   private async waitForContainerReady(
     containerId: string,
-    accessToken: string
+    credentials: SocialCredentials
   ): Promise<{ ready: true } | { ready: false; error: NormalizedProviderError }> {
-    const base = this.getBaseUrl();
+    const base = this.getBaseUrl(credentials);
     for (let attempt = 0; attempt < 6; attempt++) {
       const statusRes = await metaGraphFetch<{ status_code?: string; status?: string }>(
-        `${base}/${encodeURIComponent(containerId)}?fields=status_code,status&access_token=${encodeURIComponent(accessToken)}`
+        `${base}/${encodeURIComponent(containerId)}?fields=status_code,status&access_token=${encodeURIComponent(credentials.accessToken)}`
       );
       if (!statusRes.ok) return { ready: false, error: statusRes.error };
 
@@ -176,7 +180,7 @@ export class InstagramProfessionalAdapter implements SocialPlatformAdapter {
       };
     }
 
-    const base = this.getBaseUrl();
+    const base = this.getBaseUrl(request.credentials);
     const token = request.credentials.accessToken;
     const caption = formatCaptionWithHashtags(request.caption, request.hashtags);
 
@@ -249,7 +253,7 @@ export class InstagramProfessionalAdapter implements SocialPlatformAdapter {
       creationId = parentRes.data.id;
     }
 
-    const ready = await this.waitForContainerReady(creationId, token);
+    const ready = await this.waitForContainerReady(creationId, request.credentials);
     if (!ready.ready) return { ok: false, error: ready.error };
 
     const publishBody = new URLSearchParams({
@@ -288,12 +292,12 @@ export class InstagramProfessionalAdapter implements SocialPlatformAdapter {
     periodStart: Date,
     periodEnd: Date
   ): Promise<InsightsResult> {
-    const base = this.getBaseUrl();
+    const base = this.getBaseUrl(credentials);
     const metrics = createNullMetrics();
     const notes: string[] = [];
 
-    const profileRes = await metaGraphFetch<{ followers_count?: number }>(
-      `${base}/${encodeURIComponent(providerAccountId)}?fields=followers_count&access_token=${encodeURIComponent(credentials.accessToken)}`
+    const profileRes = await metaGraphFetch<{ followers_count?: number; media_count?: number }>(
+      `${base}/${encodeURIComponent(providerAccountId)}?fields=followers_count,media_count&access_token=${encodeURIComponent(credentials.accessToken)}`
     );
     if (profileRes.ok && typeof profileRes.data.followers_count === 'number') {
       metrics.followers = profileRes.data.followers_count;
@@ -304,24 +308,68 @@ export class InstagramProfessionalAdapter implements SocialPlatformAdapter {
     const since = Math.floor(periodStart.getTime() / 1000);
     const until = Math.floor(periodEnd.getTime() / 1000);
 
-    const insRes = await metaGraphFetch<{
-      data?: Array<{ name: string; total_value?: { value?: number } }>;
-    }>(
-      `${base}/${encodeURIComponent(providerAccountId)}/insights?metric=reach,profile_views,total_interactions&metric_type=total_value&period=day&since=${since}&until=${until}&access_token=${encodeURIComponent(credentials.accessToken)}`
-    );
+    // Fetch metrics independently so a deprecated/unavailable metric never fails the whole sync
+    const fetchMetricTotal = async (metricName: string, useTotalValue = true) => {
+      const query = new URLSearchParams({
+        metric: metricName,
+        period: 'day',
+        since: String(since),
+        until: String(until),
+        access_token: credentials.accessToken,
+      });
+      if (useTotalValue) query.set('metric_type', 'total_value');
+      return metaGraphFetch<{
+        data?: Array<{ name: string; total_value?: { value?: number }; values?: Array<{ value?: number }> }>;
+      }>(`${base}/${encodeURIComponent(providerAccountId)}/insights?${query.toString()}`);
+    };
 
-    if (!insRes.ok) {
-      if (metrics.followers === null) return { ok: false, error: insRes.error };
-      notes.push(`IG insights unavailable: ${insRes.error.message}`);
-      return { ok: true, metrics, rawAvailabilityNotes: notes.join(' | ') };
-    }
+    const [reachRes, interactionsRes, viewsRes] = await Promise.all([
+      fetchMetricTotal('reach', false),
+      fetchMetricTotal('total_interactions', true),
+      fetchMetricTotal('views', true),
+    ]);
 
-    for (const row of insRes.data.data ?? []) {
-      const total = row.total_value?.value;
-      if (typeof total !== 'number') continue;
-      if (row.name === 'reach') metrics.reach = total;
-      if (row.name === 'profile_views') metrics.profileVisits = total;
-      if (row.name === 'total_interactions') metrics.engagement = total;
+    const extractValue = (
+      res: Awaited<ReturnType<typeof fetchMetricTotal>>,
+      name: string
+    ): number | null => {
+      if (!res.ok) return null;
+      const row = (res.data.data ?? []).find((r) => r.name === name);
+      if (!row) return null;
+      if (typeof row.total_value?.value === 'number') return row.total_value.value;
+      const vals = (row.values ?? [])
+        .map((v) => v.value)
+        .filter((v): v is number => typeof v === 'number');
+      return vals.length > 0 ? vals.reduce((a, b) => a + b, 0) : null;
+    };
+
+    metrics.reach = extractValue(reachRes, 'reach');
+    metrics.engagement = extractValue(interactionsRes, 'total_interactions');
+    metrics.impressions = extractValue(viewsRes, 'views');
+
+    if (!reachRes.ok) notes.push(`Reach unavailable: ${reachRes.error.message}`);
+    if (!interactionsRes.ok) notes.push(`Interactions unavailable: ${interactionsRes.error.message}`);
+
+    if (
+      metrics.followers === null &&
+      metrics.reach === null &&
+      metrics.engagement === null &&
+      metrics.impressions === null
+    ) {
+      return {
+        ok: false,
+        error: !reachRes.ok
+          ? reachRes.error
+          : !profileRes.ok
+            ? profileRes.error
+            : {
+                code: 'IG_INSIGHTS_UNAVAILABLE',
+                classification: 'permanent_error',
+                message:
+                  'Instagram returned no insight metrics for this account. Ensure instagram_manage_insights is granted (Meta also requires 100+ followers for some account-level insights).',
+                retryable: false,
+              },
+      };
     }
 
     return {
@@ -335,7 +383,7 @@ export class InstagramProfessionalAdapter implements SocialPlatformAdapter {
     providerPostId: string,
     credentials: SocialCredentials
   ): Promise<InsightsResult> {
-    const base = this.getBaseUrl();
+    const base = this.getBaseUrl(credentials);
     const metrics = createNullMetrics();
 
     const res = await metaGraphFetch<{
@@ -363,5 +411,67 @@ export class InstagramProfessionalAdapter implements SocialPlatformAdapter {
     }
 
     return { ok: true, metrics };
+  }
+
+  async fetchRecentMediaInsights(
+    providerAccountId: string,
+    credentials: SocialCredentials,
+    limit = 10
+  ): Promise<{ ok: true; items: ExternalMediaInsight[] } | { ok: false; error: NormalizedProviderError }> {
+    const base = this.getBaseUrl(credentials);
+    const mediaRes = await metaGraphFetch<{
+      data?: Array<{
+        id: string;
+        caption?: string;
+        permalink?: string;
+        media_type?: string;
+        timestamp?: string;
+        like_count?: number;
+        comments_count?: number;
+      }>;
+    }>(
+      `${base}/${encodeURIComponent(providerAccountId)}/media?fields=id,caption,permalink,media_type,timestamp,like_count,comments_count&limit=${limit}&access_token=${encodeURIComponent(credentials.accessToken)}`
+    );
+    if (!mediaRes.ok) return { ok: false, error: mediaRes.error };
+
+    const items: ExternalMediaInsight[] = [];
+    for (const media of mediaRes.data.data ?? []) {
+      const metrics = createNullMetrics();
+      if (typeof media.like_count === 'number') metrics.likes = media.like_count;
+      if (typeof media.comments_count === 'number') metrics.comments = media.comments_count;
+
+      const ins = await this.fetchPostInsights(media.id, credentials);
+      let notes: string | undefined;
+      if (ins.ok && ins.metrics) {
+        metrics.reach = ins.metrics.reach ?? metrics.reach;
+        metrics.likes = ins.metrics.likes ?? metrics.likes;
+        metrics.comments = ins.metrics.comments ?? metrics.comments;
+        metrics.shares = ins.metrics.shares ?? metrics.shares;
+        metrics.saves = ins.metrics.saves ?? metrics.saves;
+        metrics.engagement = ins.metrics.engagement ?? metrics.engagement;
+      } else if (ins.error) {
+        notes = ins.error.message;
+      }
+
+      if (metrics.engagement === null) {
+        const parts = [metrics.likes, metrics.comments, metrics.shares, metrics.saves].filter(
+          (v): v is number => v !== null
+        );
+        if (parts.length > 0) {
+          metrics.engagement = parts.reduce((a, b) => a + b, 0);
+        }
+      }
+
+      items.push({
+        externalPostId: media.id,
+        title: (media.caption ?? '').trim().slice(0, 80) || `${media.media_type ?? 'Instagram'} post`,
+        permalink: media.permalink ?? null,
+        publishedAt: media.timestamp ? new Date(media.timestamp) : null,
+        metrics,
+        rawAvailabilityNotes: notes,
+      });
+    }
+
+    return { ok: true, items };
   }
 }

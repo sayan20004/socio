@@ -1,8 +1,8 @@
 'use client';
 
 import React, { Suspense, useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
-import { Activity, Facebook, Instagram, Link2, Unlink } from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Activity, Facebook, Instagram, KeyRound, Link2, Unlink } from 'lucide-react';
 import { useWorkspace } from '@/components/workspace-context';
 import { PlatformPill } from '@/components/brand/logo';
 import {
@@ -11,6 +11,8 @@ import {
   Button,
   Card,
   EmptyState,
+  Input,
+  Label,
   LoadingBlock,
   PageHeader,
 } from '@/components/ui/primitives';
@@ -39,12 +41,16 @@ interface AccountRecord {
 }
 
 function ConnectedAccountsInner() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const { activeWorkspace, system } = useWorkspace();
   const [accounts, setAccounts] = useState<AccountRecord[]>([]);
   const [metaConfigured, setMetaConfigured] = useState(false);
   const [loading, setLoading] = useState(true);
   const [connectingProvider, setConnectingProvider] = useState<ConnectProvider | null>(null);
+  const [showTokenConnect, setShowTokenConnect] = useState(false);
+  const [tokenInput, setTokenInput] = useState('');
+  const [tokenSaving, setTokenSaving] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'success' | 'danger' | 'warning'; text: string } | null>(null);
 
   useEffect(() => {
@@ -100,6 +106,37 @@ function ConnectedAccountsInner() {
       }
     } finally {
       setConnectingProvider(null);
+    }
+  };
+
+  const handleConnectToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tokenInput.trim()) return;
+    setTokenSaving(true);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/social/accounts/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accessToken: tokenInput.trim(), provider: 'instagram' }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setNotice({ tone: 'danger', text: data.error?.message ?? 'Could not verify token.' });
+        return;
+      }
+      setTokenInput('');
+      setShowTokenConnect(false);
+      await loadAccounts();
+      if (data.redirectTo) {
+        router.push(data.redirectTo);
+      } else {
+        setNotice({ tone: 'success', text: `Connected ${data.connected ?? 1} Instagram account(s).` });
+      }
+    } catch {
+      setNotice({ tone: 'danger', text: 'Could not reach the server. Try again.' });
+    } finally {
+      setTokenSaving(false);
     }
   };
 
@@ -293,6 +330,53 @@ function ConnectedAccountsInner() {
           })}
         </div>
       )}
+
+      <Card className="mt-6 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-ink flex items-center gap-2">
+              <KeyRound className="h-4 w-4 text-pink-600" />
+              Connect Instagram with Access Token (Testing / Unified Login)
+            </h3>
+            <p className="mt-1 text-xs text-muted">
+              Getting an OAuth redirect error on localhost? Paste an access token from Meta App
+              Dashboard → <strong>API setup with Unified login → Generate access tokens</strong> to
+              connect your Instagram Professional account and jump straight to Analytics.
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setShowTokenConnect((prev) => !prev)}
+          >
+            {showTokenConnect ? 'Hide' : 'Use Access Token'}
+          </Button>
+        </div>
+
+        {showTokenConnect && (
+          <form onSubmit={(e) => void handleConnectToken(e)} className="mt-4 space-y-3 border-t border-line pt-4">
+            <div>
+              <Label htmlFor="meta-ig-token">Instagram / Meta Access Token</Label>
+              <Input
+                id="meta-ig-token"
+                type="password"
+                required
+                placeholder="Paste EAA... or IG... access token (encrypted at rest with AES-256-GCM)"
+                value={tokenInput}
+                onChange={(e) => setTokenInput(e.target.value)}
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <Button type="submit" size="sm" loading={tokenSaving}>
+                <Instagram className="h-3.5 w-3.5" /> Connect & View Analytics
+              </Button>
+              <span className="text-[11px] text-muted">
+                Token is encrypted server-side and never returned by any API.
+              </span>
+            </div>
+          </form>
+        )}
+      </Card>
     </div>
   );
 }

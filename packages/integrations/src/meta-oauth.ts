@@ -31,14 +31,12 @@ export function buildMetaAuthorizationUrl(
     const params = new URLSearchParams({
       client_id: env.META_APP_ID!,
       config_id: env.META_IG_CONFIG_ID,
-      display: 'popup',
       override_default_response_type: 'true',
       redirect_uri: getMetaRedirectUri(env),
       response_type: 'code',
       state,
-      prompt: 'login',
     });
-    return `https://www.facebook.com/dialog/oauth?${params.toString()}`;
+    return `https://www.facebook.com/${env.META_GRAPH_API_VERSION}/dialog/oauth?${params.toString()}`;
   }
 
   const fbScopes = env.META_FB_SCOPES.split(',')
@@ -146,15 +144,59 @@ interface AssignedInstagramAccountsResponse {
   paging?: { next?: string; cursors?: { after?: string } };
 }
 
+async function inspectDebugToken(accessToken: string): Promise<{
+  scopes: string[];
+  expiresAt: string | null;
+  valid: boolean | null;
+}> {
+  const env = getEnv();
+  if (!env.META_APP_ID || !env.META_APP_SECRET) {
+    return { scopes: [], expiresAt: null, valid: null };
+  }
+  const appToken = `${env.META_APP_ID}|${env.META_APP_SECRET}`;
+  const res = await metaGraphFetch<{
+    data?: {
+      is_valid?: boolean;
+      expires_at?: number;
+      scopes?: string[];
+      granular_scopes?: Array<{ scope?: string }>;
+    };
+  }>(
+    `https://graph.facebook.com/${env.META_GRAPH_API_VERSION}/debug_token?input_token=${encodeURIComponent(accessToken)}&access_token=${encodeURIComponent(appToken)}`
+  );
+  if (!res.ok || !res.data.data) {
+    return { scopes: [], expiresAt: null, valid: null };
+  }
+  const d = res.data.data;
+  const scopeSet = new Set<string>(d.scopes ?? []);
+  for (const gs of d.granular_scopes ?? []) {
+    if (gs.scope) scopeSet.add(gs.scope);
+  }
+  const expiresAt =
+    typeof d.expires_at === 'number' && d.expires_at > 0
+      ? new Date(d.expires_at * 1000).toISOString()
+      : null;
+  return {
+    scopes: Array.from(scopeSet),
+    expiresAt,
+    valid: typeof d.is_valid === 'boolean' ? d.is_valid : null,
+  };
+}
+
 export async function discoverUnifiedInstagramAccounts(
   accessToken: string,
   expiresAt: string | null
 ): Promise<DiscoveredSocialAccount[]> {
   const { META_GRAPH_API_VERSION: version } = getEnv();
-  const url = new URL(`https://graph.facebook.com/${version}/me/assigned_instagram_accounts`);
+  const base = `https://graph.facebook.com/${version}`;
+  const url = new URL(`${base}/me/assigned_instagram_accounts`);
   url.searchParams.set('fields', 'id,username');
   const accounts: DiscoveredSocialAccount[] = [];
   const issuedAt = new Date().toISOString();
+
+  const tokenInfo = await inspectDebugToken(accessToken);
+  const resolvedExpiresAt = expiresAt ?? tokenInfo.expiresAt;
+  const scopes = tokenInfo.scopes;
 
   while (true) {
     const result = await metaGraphFetch<AssignedInstagramAccountsResponse>(url.toString(), {
@@ -163,25 +205,149 @@ export async function discoverUnifiedInstagramAccounts(
     if (!result.ok) throw new Error(result.error.message);
 
     for (const account of result.data.data ?? []) {
+      let accountName = account.username ?? account.id;
+      let username = account.username ?? null;
+      let avatarUrl: string | null = null;
+
+      const profileRes = await metaGraphFetch<{
+        id?: string;
+        username?: string;
+        name?: string;
+        profile_picture_url?: string;
+      }>(
+        `${base}/${encodeURIComponent(account.id)}?fields=id,username,name,profile_picture_url`,
+        { headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+      if (profileRes.ok) {
+        username = profileRes.data.username ?? username;
+        accountName = profileRes.data.name || username || accountName;
+        avatarUrl = profileRes.data.profile_picture_url ?? null;
+      }
+
       accounts.push({
         provider: 'instagram',
         providerAccountId: account.id,
-        accountName: account.username ?? account.id,
-        username: account.username ?? null,
+        accountName,
+        username,
+        avatarUrl,
         accountType: 'professional',
-        credentials: { accessToken, tokenType: 'bearer', issuedAt, expiresAt },
-        scopes: [],
+        credentials: {
+          accessToken,
+          tokenType: 'bearer',
+          apiHost: 'graph.facebook.com',
+          issuedAt,
+          expiresAt: resolvedExpiresAt,
+        },
+        scopes,
         capabilities: {
           ...INSTAGRAM_PROFESSIONAL_CAPABILITIES,
-          notes: 'Requires an eligible Instagram Professional account, publicly reachable HTTPS media URLs, and approved Instagram publishing permissions.',
+          supportsInsights:
+            scopes.length === 0 || scopes.includes('instagram_manage_insights'),
+          notes:
+            'Connected via Instagram API with Unified Login. Requires an eligible Instagram Professional account and approved Instagram permissions.',
         },
       });
     }
 
     const after = result.data.paging?.cursors?.after;
-    if (!result.data.paging?.next || !after || after === url.searchParams.get('after')) return accounts;
+    if (!result.data.paging?.next || !after || after === url.searchParams.get('after')) break;
     url.searchParams.set('after', after);
   }
+
+  return accounts;
+}
+
+export async function discoverDirectInstagramLoginAccount(
+  accessToken: string,
+  expiresAt: string | null
+): Promise<DiscoveredSocialAccount[]> {
+  const { META_GRAPH_API_VERSION: version } = getEnv();
+  const res = await metaGraphFetch<{
+    id?: string;
+    user_id?: string;
+    username?: string;
+    name?: string;
+    profile_picture_url?: string;
+    account_type?: string;
+  }>(
+    `https://graph.instagram.com/${version}/me?fields=user_id,username,name,profile_picture_url,account_type&access_token=${encodeURIComponent(accessToken)}`
+  );
+  if (!res.ok) throw new Error(res.error.message);
+  const igId = res.data.user_id ?? res.data.id;
+  if (!igId) return [];
+
+  return [
+    {
+      provider: 'instagram',
+      providerAccountId: igId,
+      accountName: res.data.name || res.data.username || igId,
+      username: res.data.username ?? null,
+      avatarUrl: res.data.profile_picture_url ?? null,
+      accountType: (res.data.account_type ?? 'professional').toLowerCase(),
+      credentials: {
+        accessToken,
+        tokenType: 'bearer',
+        apiHost: 'graph.instagram.com',
+        issuedAt: new Date().toISOString(),
+        expiresAt,
+      },
+      scopes: [],
+      capabilities: {
+        ...INSTAGRAM_PROFESSIONAL_CAPABILITIES,
+        notes: 'Connected via Instagram API access token (graph.instagram.com).',
+      },
+    },
+  ];
+}
+
+export async function discoverAccountsFromToken(
+  accessToken: string,
+  target: MetaConnectTarget = 'instagram'
+): Promise<DiscoveredSocialAccount[]> {
+  const trimmed = accessToken.trim();
+  if (trimmed.startsWith('IG')) {
+    return discoverDirectInstagramLoginAccount(trimmed, null);
+  }
+
+  const tokenInfo = await inspectDebugToken(trimmed);
+  if (tokenInfo.valid === false) {
+    throw new Error('The pasted access token is invalid or expired.');
+  }
+
+  const collected: DiscoveredSocialAccount[] = [];
+  const errors: string[] = [];
+
+  if (target === 'instagram' || target === 'meta') {
+    try {
+      const unified = await discoverUnifiedInstagramAccounts(trimmed, tokenInfo.expiresAt);
+      collected.push(...unified);
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : 'Unified IG discovery failed.');
+    }
+  }
+
+  if (collected.length === 0 || target === 'facebook' || target === 'meta') {
+    try {
+      const metaAccs = await discoverMetaAccounts(trimmed, tokenInfo.expiresAt);
+      const filtered =
+        target === 'facebook' || target === 'instagram'
+          ? metaAccs.filter((a) => a.provider === target)
+          : metaAccs;
+      for (const acc of filtered) {
+        if (!collected.some((c) => c.provider === acc.provider && c.providerAccountId === acc.providerAccountId)) {
+          collected.push(acc);
+        }
+      }
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : 'Meta Page discovery failed.');
+    }
+  }
+
+  if (collected.length === 0 && errors.length > 0) {
+    throw new Error(errors.join(' | '));
+  }
+
+  return collected;
 }
 
 export async function discoverMetaAccounts(
